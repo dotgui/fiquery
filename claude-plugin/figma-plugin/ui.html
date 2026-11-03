@@ -1,0 +1,80 @@
+<style>
+  body { font: 12px/1.4 Inter, system-ui, sans-serif; margin: 0; padding: 12px; color: var(--figma-color-text); background: var(--figma-color-bg); display: flex; flex-direction: column; gap: 8px; height: 100vh; box-sizing: border-box; }
+  textarea { flex: 1 1 35%; font: 12px/1.5 ui-monospace, Menlo, monospace; padding: 8px; border: 1px solid var(--figma-color-border); border-radius: 6px; background: var(--figma-color-bg-secondary); color: inherit; resize: none; }
+  .bar { display: flex; gap: 8px; align-items: center; }
+  button { font: inherit; padding: 6px 12px; border-radius: 6px; border: 1px solid var(--figma-color-border); background: var(--figma-color-bg); color: inherit; cursor: pointer; }
+  button.primary { background: var(--figma-color-bg-brand); color: var(--figma-color-text-onbrand); border-color: transparent; }
+  pre { flex: 1 1 65%; margin: 0; overflow: auto; padding: 8px; border-radius: 6px; background: var(--figma-color-bg-secondary); white-space: pre-wrap; font: 11px/1.5 ui-monospace, Menlo, monospace; }
+  .err { color: var(--figma-color-text-danger); }
+  label { display: flex; gap: 4px; align-items: center; margin-left: auto; }
+  .status { display: flex; gap: 6px; align-items: center; padding: 6px 8px; border-radius: 6px; background: var(--figma-color-bg-secondary); }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--figma-color-icon-tertiary); flex: none; }
+  .on .dot { background: var(--figma-color-icon-success); }
+  .status span { color: var(--figma-color-text-secondary); }
+</style>
+<div class="status" id="status"><div class="dot"></div><span id="statusText">Looking for Claude Code…</span></div>
+<textarea id="script" spellcheck="false">$('text').set({ fontWeight: 700 })</textarea>
+<div class="bar">
+  <button class="primary" id="run">Run (⌘↵)</button>
+  <button id="outline">Outline selection</button>
+  <label><input type="checkbox" id="copy"> On a copy</label>
+</div>
+<pre id="out">Select a layer (or nothing, for the page), write figuery, and run it.
+Or leave this open and ask Claude Code to change the design.</pre>
+<script>
+  // The panel: a playground, and the bridge between Claude Code's figuery
+  // MCP server (ws://localhost:3055) and the plugin's code.
+  const PORT = 3055
+  const $id = (id) => document.getElementById(id)
+  const send = (msg) => parent.postMessage({ pluginMessage: msg }, '*')
+  let local = 0
+  const run = () => send({ id: `local-${++local}`, type: 'run', params: { script: $id('script').value, copyOf: $id('copy').checked ? 'selection' : undefined } })
+  $id('run').onclick = run
+  $id('outline').onclick = () => send({ id: `local-${++local}`, type: 'read', params: { what: 'outline' } })
+  $id('script').onkeydown = (e) => { if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') run() }
+
+  // ── The bridge ──
+  let socket = null
+  const setStatus = (on, text) => { $id('status').className = on ? 'status on' : 'status'; $id('statusText').textContent = text }
+  function connect() {
+    try { socket = new WebSocket(`ws://localhost:${PORT}`) } catch (e) { return setTimeout(connect, 2000) }
+    socket.onopen = () => { setStatus(true, 'Connected to Claude Code'); socket.send(JSON.stringify({ type: 'hello' })) }
+    socket.onclose = () => { setStatus(false, 'Looking for Claude Code… (it connects when Claude uses figuery)'); socket = null; setTimeout(connect, 2000) }
+    socket.onerror = () => {}
+    socket.onmessage = (event) => {
+      const msg = JSON.parse(event.data)
+      if (!msg.id) return
+      show(`Claude: ${msg.type}${msg.params && msg.params.script ? `\n\n${msg.params.script}` : ''}`)
+      send(msg)
+    }
+  }
+  connect()
+
+  function show(text, error) { const out = $id('out'); out.className = error ? 'err' : ''; out.textContent = text }
+
+  onmessage = ({ data: { pluginMessage: m } }) => {
+    if (!m) return
+    // Claude Code's requests go back to it; the panel's own are shown here.
+    if (m.id && !String(m.id).startsWith('local-')) {
+      if (socket && socket.readyState === 1) socket.send(JSON.stringify(m))
+      if (m.type === 'run') showResult(m, 'Claude ran a script')
+      return
+    }
+    if (m.type === 'selection') { if (socket && socket.readyState === 1) socket.send(JSON.stringify(m)); return }
+    if (m.type === 'read') return m.ok ? show(m.result) : show(`${m.error}${m.hint ? `\n\nHint: ${m.hint}` : ''}`, true)
+    if (m.type === 'run') showResult(m)
+  }
+
+  function showResult(m, title) {
+    if (!m.ok) return show(`${m.error}${m.hint ? `\n\nHint: ${m.hint}` : ''}`, true)
+    const r = m.result
+    if (!r.ok) return show(`${title ? `${title}. ` : ''}${r.error}${r.hint ? `\n\nHint: ${r.hint}` : ''}${r.rolledBack ? '\n\n(Everything it did was undone.)' : ''}`, true)
+    const lines = title ? [title] : []
+    if (r.value !== undefined) lines.push(`Returned: ${typeof r.value === 'string' ? r.value : JSON.stringify(r.value, null, 2)}`)
+    if (r.made.length) lines.push(`Made: ${r.made.join(' ')}`)
+    if (r.changed.length) lines.push(`Changed: ${r.changed.join(' ')}`)
+    if (r.warnings.length) lines.push(`Warnings:\n  ${r.warnings.join('\n  ')}`)
+    if (r.lint.length) lines.push(`Lint:\n  ${r.lint.join('\n  ')}`)
+    show(lines.join('\n\n') || 'Done. Nothing changed.')
+  }
+</script>

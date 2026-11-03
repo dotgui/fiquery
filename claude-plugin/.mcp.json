@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "figuery": {
+      "command": "node",
+      "args": ["${CLAUDE_PLUGIN_ROOT}/server/figuery-mcp.mjs"]
+    }
+  }
+}

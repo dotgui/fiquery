@@ -1,0 +1,56 @@
+{
+  "name": "figuery",
+  "version": "0.1.0",
+  "description": "jQuery for Figma: find layers with (kind, filters) and change them in short, chainable calls. A token-efficient way for AI agents (and people) to work with the Figma Plugin API.",
+  "type": "module",
+  "main": "./dist/figuery.js",
+  "types": "./dist/figuery.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/figuery.d.ts",
+      "import": "./dist/figuery.js"
+    },
+    "./agent": {
+      "types": "./dist/agent.d.ts",
+      "import": "./dist/agent.js"
+    },
+    "./global": "./dist/figuery.global.js"
+  },
+  "files": [
+    "dist",
+    "src",
+    "README.md",
+    "LICENSE"
+  ],
+  "sideEffects": false,
+  "scripts": {
+    "build": "node scripts/build.mjs && tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit && tsc --noEmit --module esnext --moduleResolution bundler --target es2022 --skipLibCheck --strict --noImplicitAny false --types node claude-plugin/server/server.ts claude-plugin/figma-plugin/code.ts",
+    "test": "node test/figuery.test.mjs && node test/agent.test.mjs && node test/examples.test.mjs && node test/claude-plugin.test.mjs",
+    "prepublishOnly": "npm run build && npm test",
+    "measure": "node scripts/measure.mjs",
+    "build:claude-plugin": "node scripts/build-claude-plugin.mjs"
+  },
+  "keywords": [
+    "figma",
+    "figma-plugin",
+    "jquery",
+    "design",
+    "ai",
+    "agents",
+    "llm"
+  ],
+  "license": "MIT",
+  "author": "Jinson Johny",
+  "devDependencies": {
+    "@figma/plugin-typings": "^1.142.0",
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "@types/node": "^26.6.6",
+    "@types/ws": "^8.18.2",
+    "esbuild": "^0.25.0",
+    "gpt-tokenizer": "^4.1.0",
+    "typescript": "^5.6.0",
+    "ws": "^8.22.1",
+    "zod": "^4.6.7"
+  }
+}

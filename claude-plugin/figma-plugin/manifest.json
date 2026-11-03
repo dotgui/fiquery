@@ -1,0 +1,13 @@
+{
+  "name": "figuery",
+  "id": "figuery-bridge",
+  "api": "1.0.0",
+  "main": "code.js",
+  "ui": "ui.html",
+  "editorType": ["figma"],
+  "networkAccess": {
+    "allowedDomains": ["none"],
+    "devAllowedDomains": ["ws://localhost:3055"],
+    "reasoning": "Connects to the figuery MCP server that Claude Code runs on this computer."
+  }
+}
