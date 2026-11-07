@@ -212,7 +212,8 @@ $('#12:34').overlay('<instance component="Toast" message="Saved"/>', 'bottom', 9
 
 ```js
 await $('#12:34').outline(8, { max: 3500 })   // one line per layer: #id kind "name" W×H [layout] sizing fill text style "of Component" props
-await $('#12:34').lint()                      // zero sizes, empty or clipped text, parts cut off, fill inside hug
+await $('#12:34').lint()                      // zero sizes, empty or clipped text, parts cut off, fill inside hug; then loose colours, no text style, default names, detached, contrast, tap size
+await $('#12:34').lint({ system: false })     // the layout checks only
 await $('#12:34').set('fill')                 // a value: '#ffffff' or '$color/bg'
 await $.components('Button')                  // the file's components and sets, with their properties
 await $.variables()

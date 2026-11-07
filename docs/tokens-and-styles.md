@@ -80,6 +80,36 @@ await $.createStyle('text', 'Body/16', { fontFamily: 'Inter', fontSize: 16, line
 await $.createStyle('effect', 'Shadow/md', '0 4 12 rgba(0,0,0,.12)')
 ```
 
+## Settings, renaming and removing
+
+A variable's settings go with its values. Each is optional:
+
+```js
+$.createVariable('Colors', 'brand/500', 'color', { Light: '#6c5ce7', Dark: '#a29bfe' }, {
+  description: 'Primary actions and links',   // the "how to use" text in the Variables panel
+  scopes: ['fill', 'stroke'],                 // where it can be picked (or Figma's names: ALL_FILLS, GAP…)
+  code: { web: 'var(--brand-500)', ios: 'Color.brand500' },  // what Dev Mode shows
+  hidden: false,                              // true keeps it out of the published library
+})
+```
+
+Scopes in designer words: `fill`, `frame-fill`, `shape-fill`, `text-fill`, `stroke`, `effect`, `radius`, `size`, `gap`, `stroke-width`, `effect-size`, `opacity`, `text`, `font-family`, `font-style`, `font-weight`, `font-size`, `line-height`, `letter-spacing`, `paragraph-spacing`, `paragraph-indent`, `all`.
+
+`$.createStyle` updates a style that already has the name rather than making a second one.
+
+```js
+$.renameVariable('lavender/9', 'brand/9', 'radix')   // keeps its values and every binding
+$.removeVariable('old/grey')
+$.renameCollection('radix', 'Brand')
+$.removeCollection('Scratch')                        // and all its variables
+$.renameMode('Brand', 'Mode 1', 'Light')
+$.removeMode('Brand', 'High contrast')               // a collection keeps one mode at least
+$.renameStyle('Body/16', 'Body/Regular')
+$.removeStyle('Old/Shadow')
+```
+
+In an all-or-nothing script, removals happen only when it finishes, and renames and setting changes are put back if it fails, so a failed script leaves the file as it was. A name that isn't there fails with the closest ones.
+
 ## Finding by token
 
 Filters work with tokens too:

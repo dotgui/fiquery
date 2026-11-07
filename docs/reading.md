@@ -88,7 +88,9 @@ await $('#12:34').lint()
 #12:65 "Row" fills a parent that hugs it
 ```
 
-It looks for things that are often mistakes: zero sizes, empty text, text that won't fit, layers cut off by a clipping parent, and a layer set to fill a parent that hugs it. `figuery/agent`'s `runScript` lints every layer a script made or changed, so a model hears about these straight away.
+It looks for things that are often mistakes: zero sizes, empty text, text that won't fit, layers cut off by a clipping parent, and a layer set to fill a parent that hugs it.
+
+After those it lists what's off the file's design system: a colour that isn't a variable or style, and text with no text style (both only on a screen that uses them elsewhere), Figma's default names (`Frame 12`), detached components, text with too little contrast against a plain background (4.5:1, or 3:1 for large text), and buttons, switches and the like smaller than 24×24. Layers inside instances are the component's, so they're left out. `.lint({ system: false })` reads the layout checks only. `figuery/agent`'s `runScript` lints every layer a script made or changed, so a model hears about these straight away.
 
 ## The file
 

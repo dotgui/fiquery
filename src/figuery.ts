@@ -239,27 +239,188 @@ function parentClips(n: any): boolean {
   return a.x < b.x - 1 || a.y < b.y - 1 || a.x + a.width > b.x + b.width + 1 || a.y + a.height > b.y + b.height + 1
 }
 
-/** What looks wrong in layers and inside them, one line each (at most 20). */
-export function lintNodes(nodes: any[]): string[] {
+// ── Design-system lint: what doesn't use the file's system, and what's hard to read or tap ──
+
+const DEFAULT_NAME = /^(Frame|Group|Rectangle|Ellipse|Vector|Line|Polygon|Star|Section|Auto layout) \d+$/
+const TAPPABLE = /button|toggle|switch|checkbox|radio|tab\b|chip|link|icon[ -]?btn/i
+
+/**
+ * After a layer is hidden inside a component's instance (a message's buttons, a second line), the
+ * columns around it, up to the instance, hug what's left rather than keep the height they had:
+ * no gap where it was. Only vertical auto layout with a fixed height, where its parent lets it hug.
+ */
+async function fitAround(scope: any, node: any, owners: () => Promise<any[]>): Promise<void> {
+  const hug = (n: any) => {
+    try { if (n.layoutMode === 'VERTICAL' && n.layoutSizingVertical === 'FIXED') scope.set(n, 'layoutSizingVertical', 'HUG') } catch (error) { /* a layer that can't hug (its parent has no auto layout) */ }
+  }
+  try {
+    let instance: any = null
+    for (let n = node.parent; n && n.type !== 'PAGE'; n = n.parent) if (n.type === 'INSTANCE') { instance = n; break }
+    if (!instance) return
+    for (let n = node.parent; n; n = n.parent) {
+      hug(n)
+      if (n === instance) break
+    }
+  } catch (error) {
+    // Inside a component placed in another's slot Figma can't walk up from a layer: the way down from
+    // the component it was found in (its typed search can read those layers), each step's parent by its children.
+    for (const owner of await owners()) {
+      try {
+        const frames = owner.findAllWithCriteria({ types: ['FRAME', 'INSTANCE'] })
+        const chain: any[] = []
+        let child = node
+        for (let step = 0; step < 30; step++) {
+          const parent = frames.find((f: any) => { try { return f.children.some((c: any) => c.id === child.id) } catch (e) { return false } })
+          if (!parent) break
+          chain.push(parent)
+          child = parent
+        }
+        const direct = (() => { try { return owner.children.some((c: any) => c.id === child.id) } catch (e) { return false } })()
+        if (!chain.length && !direct) continue
+        for (const n of [...chain, owner]) hug(n)
+        return
+      } catch (e) { /* the next one */ }
+    }
+  }
+}
+
+/**
+ * A layer's parent, or a failure that says what to do instead: inside a component placed in
+ * another's slot, Figma can't reach a layer's parent (it can't even read it), though searching
+ * down from the component still works.
+ */
+function parentOf(node: any): any {
+  let parent: any
+  try {
+    parent = node.parent
+    if (parent) void parent.type
+  } catch (error) {
+    return fail("Figma can't reach this layer's parent here (a component inside another's slot)", "Find the group from the component instead, by its name: $('instance', { of: 'Flag' }).find('frame', { name: 'Frame 5' }).hide().")
+  }
+  return parent
+}
+
+/** Whether a layer is inside an instance (its look is the component's, not the screen's) or a hidden parent (nobody sees it). */
+function inInstance(n: any): boolean {
+  for (let p = n.parent; p; p = p.parent) if (p.type === 'INSTANCE' || p.visible === false) return true
+  return false
+}
+
+/** The screen a layer is on: the frame right under its page or section. */
+function screenOf(n: any): any {
+  let node = n
+  while (node.parent && node.parent.type !== 'PAGE' && node.parent.type !== 'SECTION' && node.parent.type !== 'DOCUMENT') node = node.parent
+  return node
+}
+
+/** What a screen's own layers use of the system: bound colours, text styles. Unbound colours only count as a slip where the rest are bound. */
+function systemUse(screen: any): { colours: boolean; textStyles: boolean } {
+  const bound = (paints: any) => Array.isArray(paints) && paints.some((p: any) => p.boundVariables && p.boundVariables.color)
+  const all = [screen, ...('findAll' in screen ? screen.findAll(() => true) : [])].slice(0, 2000)
+  return {
+    colours: all.some((n: any) => (typeof n.fillStyleId === 'string' && n.fillStyleId) || bound(n.fills) || bound(n.strokes)),
+    textStyles: all.some((n: any) => n.type === 'TEXT' && typeof n.textStyleId === 'string' && n.textStyleId),
+  }
+}
+
+/** A solid paint's colour that isn't a style or a variable, as hex. */
+function looseColour(paints: any, styleId: unknown): string {
+  if (!Array.isArray(paints) || (typeof styleId === 'string' && styleId)) return ''
+  const loose = paints.find((p: any) => p.type === 'SOLID' && p.visible !== false && !(p.boundVariables && p.boundVariables.color))
+  return loose ? hex(loose.color, loose.opacity) : ''
+}
+
+const luminance = (c: { r: number; g: number; b: number }) => {
+  const ch = (v: number) => (v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4))
+  return 0.2126 * ch(c.r) + 0.7152 * ch(c.g) + 0.0722 * ch(c.b)
+}
+
+/** The solid colour behind a layer: the nearest parent with an opaque solid fill. */
+function backdrop(n: any): { r: number; g: number; b: number } | null {
+  for (let p = n.parent; p && p.type !== 'PAGE'; p = p.parent) {
+    const fills = Array.isArray(p.fills) ? p.fills.filter((f: any) => f.visible !== false) : []
+    if (fills.some((f: any) => f.type !== 'SOLID')) return null
+    const solid = fills.reverse().find((f: any) => (f.opacity ?? 1) >= 0.99)
+    if (solid) return solid.color
+  }
+  return null
+}
+
+/** A text's contrast with what's behind it, when both are plain colours. */
+function contrast(n: any): number | null {
+  if (!Array.isArray(n.fills) || n.fills.length !== 1 || n.fills[0].type !== 'SOLID' || (n.fills[0].opacity ?? 1) < 0.99 || n.opacity < 0.99) return null
+  const back = backdrop(n)
+  if (!back) return null
+  const [a, b] = [luminance(n.fills[0].color), luminance(back)]
+  return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05)
+}
+
+/** What a layer does outside the file's system, or that's hard to read or tap, one line each. */
+function systemLint(n: any, use: { colours: boolean; textStyles: boolean }): string[] {
   const out: string[] = []
+  if (n.visible === false || n.type === 'INSTANCE' || inInstance(n)) {
+    if (n.type === 'INSTANCE' && n.visible !== false && TAPPABLE.test(n.name) && (n.width < 24 || n.height < 24)) out.push(`#${n.id} "${n.name}" is ${Math.round(n.width)}×${Math.round(n.height)}, small to tap (24×24 at least)`)
+    return out
+  }
+  if (use.colours) {
+    const fill = looseColour(n.fills, n.fillStyleId)
+    if (fill && n.type !== 'SECTION') out.push(`#${n.id} "${n.name}" fill ${fill} isn't one of the system's colours (a variable or style)`)
+    const stroke = looseColour(n.strokes, n.strokeStyleId)
+    if (stroke) out.push(`#${n.id} "${n.name}" stroke ${stroke} isn't one of the system's colours`)
+  }
+  if (n.type === 'TEXT') {
+    if (use.textStyles && n.textStyleId === '') out.push(`#${n.id} "${n.name}" has no text style`)
+    const ratio = contrast(n)
+    const large = typeof n.fontSize === 'number' && (n.fontSize >= 24 || (n.fontSize >= 18.66 && n.fontName && n.fontName !== figma.mixed && /bold|black|heavy|semi/i.test(n.fontName.style)))
+    if (ratio !== null && ratio < (large ? 3 : 4.5)) out.push(`#${n.id} "${n.name}" is hard to read: contrast ${ratio.toFixed(1)}:1 with what's behind it (${large ? 3 : 4.5}:1 at least)`)
+  }
+  if ((n.type === 'FRAME' || n.type === 'GROUP') && DEFAULT_NAME.test(n.name)) out.push(`#${n.id} "${n.name}" has Figma's default name: name it for what it is`)
+  if (n.type === 'FRAME' && n.detachedInfo) out.push(`#${n.id} "${n.name}" is a detached component: use an instance`)
+  return out
+}
+
+/**
+ * What looks wrong in layers and inside them, one line each (at most 20).
+ * Layout first (sizes, empty or clipped text, parts cut off, fill inside hug), then,
+ * unless `system: false`, what's off the file's system: loose colours and text without
+ * a style (where the screen uses them elsewhere), default names, detached components,
+ * low contrast and small tap targets (at most 8 of these).
+ */
+export function lintNodes(nodes: any[], options: { system?: boolean } = {}): string[] {
+  const out: string[] = []
+  const system: string[] = []
+  const uses = new Map<any, { colours: boolean; textStyles: boolean }>()
+  const useFor = (n: any) => {
+    const screen = screenOf(n)
+    if (!uses.has(screen)) uses.set(screen, systemUse(screen))
+    return uses.get(screen)!
+  }
   for (const node of nodes) {
     if (!node || node.removed) continue
     const all = [node, ...('findAll' in node ? node.findAll(() => true) : [])]
     for (const n of all.slice(0, 400)) {
-      if ('width' in n && n.visible !== false && (n.width < 1 || n.height < 1) && n.type !== 'LINE') out.push(`#${n.id} "${n.name}" is ${Math.round(n.width)}×${Math.round(n.height)}`)
-      if (n.type === 'TEXT' && !n.characters.trim()) out.push(`#${n.id} "${n.name}" has no text`)
-      if (n.type === 'TEXT' && n.textAutoResize === 'NONE' && n.textTruncation !== 'ENDING' && typeof n.fontSize === 'number' && n.characters.length * n.fontSize * 0.5 > n.width * Math.max(1, Math.floor(n.height / (n.fontSize * 1.2)))) out.push(`#${n.id} "${n.name}" may be clipped (fixed box, more text than fits)`)
-      if (parentClips(n)) out.push(`#${n.id} "${n.name}" sticks out of a clipping parent`)
-      const parent = n.parent
-      if (parent && 'layoutMode' in parent && parent.layoutMode !== 'NONE' && 'layoutSizingHorizontal' in n) {
-        const horizontal = parent.layoutMode === 'HORIZONTAL'
-        const parentHugsW = horizontal ? parent.primaryAxisSizingMode === 'AUTO' : parent.counterAxisSizingMode === 'AUTO'
-        if (n.layoutSizingHorizontal === 'FILL' && parentHugsW && parent.layoutSizingHorizontal === 'HUG') out.push(`#${n.id} "${n.name}" fills a parent that hugs it`)
+      if (options.system !== false && system.length < 8) {
+        try { system.push(...systemLint(n, useFor(n))) } catch (error) { /* a layer that can't be read this way */ }
       }
+      // A layer Figma has lost (a stale sublayer of an instance in a slot) throws when read: skipped.
+      try { lintOne(n, out) } catch (error) { /* gone */ }
       if (out.length >= 20) return out
     }
   }
-  return out
+  return [...out, ...system.slice(0, Math.min(8, 20 - out.length))]
+}
+
+function lintOne(n: any, out: string[]): void {
+  if ('width' in n && n.visible !== false && (n.width < 1 || n.height < 1) && n.type !== 'LINE') out.push(`#${n.id} "${n.name}" is ${Math.round(n.width)}×${Math.round(n.height)}`)
+  if (n.type === 'TEXT' && !n.characters.trim()) out.push(`#${n.id} "${n.name}" has no text`)
+  if (n.type === 'TEXT' && n.textAutoResize === 'NONE' && n.textTruncation !== 'ENDING' && typeof n.fontSize === 'number' && n.characters.length * n.fontSize * 0.5 > n.width * Math.max(1, Math.floor(n.height / (n.fontSize * 1.2)))) out.push(`#${n.id} "${n.name}" may be clipped (fixed box, more text than fits)`)
+  if (parentClips(n)) out.push(`#${n.id} "${n.name}" sticks out of a clipping parent`)
+  const parent = n.parent
+  if (parent && 'layoutMode' in parent && parent.layoutMode !== 'NONE' && 'layoutSizingHorizontal' in n) {
+    const horizontal = parent.layoutMode === 'HORIZONTAL'
+    const parentHugsW = horizontal ? parent.primaryAxisSizingMode === 'AUTO' : parent.counterAxisSizingMode === 'AUTO'
+    if (n.layoutSizingHorizontal === 'FILL' && parentHugsW && parent.layoutSizingHorizontal === 'HUG') out.push(`#${n.id} "${n.name}" fills a parent that hugs it`)
+  }
 }
 
 // ── Finding: $(kind, filters), the same everywhere ──
@@ -342,8 +503,9 @@ function matchOne(value: unknown, want: string | number | boolean | RegExp, loos
   if (value === undefined || value === null) return false
   if (want instanceof RegExp) return want.test(String(value))
   if (typeof want === 'boolean' || typeof want === 'number') return value === want || String(value) === String(want)
-  const text = loose ? String(value).toLowerCase() : String(value)
-  const w = loose ? want.toLowerCase() : want
+  // Names and text match ignoring case and the spaces around them ("  No thanks" is "No thanks").
+  const text = loose ? String(value).trim().toLowerCase() : String(value)
+  const w = loose ? want.trim().toLowerCase() : want
   if (!w.includes('*')) return text === w
   const re = new RegExp(`^${w.split('*').map((part) => part.replace(/[.+?^${}()|[\]\\]/g, '\\$&')).join('.*')}$`, 's')
   return re.test(text)
@@ -355,13 +517,16 @@ function matchAny(values: unknown[], want: Match, loose: boolean): boolean {
   return values.some((value) => wants.some((w) => matchOne(value, w, loose)))
 }
 
-/** A layer's original id, when it's in a copy (so `copy.find('any', { id: '12:40' })` finds the copy's). */
-const ORIGIN = new WeakMap<any, string>()
+/**
+ * A layer's original id, when it's in a copy (so `copy.find('any', { id: '12:40' })` finds the copy's),
+ * by the copy's layer id: Figma hands out a new object for a layer on every search, so not by object.
+ */
+const ORIGIN = new Map<string, string>()
 const ID = /^#?(I?\d+:\d+(?:;I?\d+:\d+)*)$/
 
 /** Records each layer of `copy` as standing for the same layer of `original`. */
 export function pairCopy(original: any, copy: any): void {
-  ORIGIN.set(copy, ORIGIN.get(original) || original.id)
+  ORIGIN.set(copy.id, ORIGIN.get(original.id) || original.id)
   const a = original.children || []
   const b = copy.children || []
   for (let i = 0; i < a.length && i < b.length; i++) pairCopy(a[i], b[i])
@@ -442,7 +607,7 @@ export function test(node: any, kind = 'any', filters: Filters = {}): boolean {
     const loose = LOOSE.has(key)
     switch (key) {
       case 'name': if (!matchAny([node.name], want, loose)) return false; break
-      case 'id': if (!matchAny([node.id, ORIGIN.get(node)], want, false)) return false; break
+      case 'id': if (!matchAny([node.id, ORIGIN.get(node.id)], want, false)) return false; break
       case 'key': if (!matchAny([safe(() => node.key)], want, false)) return false; break
       case 'text': if (!matchAny([textOf(node)], want, loose)) return false; break
       case 'of': {
@@ -508,17 +673,34 @@ function checkFilters(filters: Filters, nodes: any[]): void {
   }
 }
 
+/**
+ * Every kind of layer, for a search of any kind: Figma's typed search (findAllWithCriteria) gives
+ * layers it can read where findAll may not (inside a component placed in another's slot, findAll's
+ * layers throw on every read).
+ */
+const ALL_TYPES = ['FRAME', 'GROUP', 'SECTION', 'SLOT', 'TEXT', 'INSTANCE', 'COMPONENT', 'COMPONENT_SET', 'RECTANGLE', 'ELLIPSE', 'LINE', 'VECTOR', 'POLYGON', 'STAR', 'BOOLEAN_OPERATION', 'SLICE', 'STICKY', 'SHAPE_WITH_TEXT', 'CONNECTOR', 'TABLE', 'MEDIA', 'EMBED', 'LINK_UNFURL', 'WIDGET', 'STAMP', 'HIGHLIGHT', 'WASHI_TAPE', 'CODE_BLOCK']
+
+function layersIn(root: any, types: string[] | null): any[] {
+  if ('findAllWithCriteria' in root) {
+    try { return root.findAllWithCriteria({ types: types ?? ALL_TYPES }) } catch (error) { if (types) throw error }
+  }
+  return 'findAll' in root ? root.findAll(() => true) : []
+}
+
 /** Layers of a kind in (and including) the roots, passing the filters, in document order. */
 export function search(roots: any[], kind = 'any', filters: Filters = {}, self = true): any[] {
   const types = KIND_TYPES[kindOf(kind)]
   const out: any[] = []
   const seen = new Set<any>()
   for (const root of roots) {
-    const inside = 'findAllWithCriteria' in root && types ? root.findAllWithCriteria({ types }) : 'findAll' in root ? root.findAll(() => true) : []
+    const inside = layersIn(root, types)
     const candidates = self && root.type !== 'DOCUMENT' ? [root, ...inside] : inside
     checkFilters(filters, candidates.slice(0, 200))
     for (const node of candidates) {
-      if (!seen.has(node) && test(node, kind, filters)) { seen.add(node); out.push(node) }
+      // A layer Figma has lost (a stale instance sublayer) throws when read: it isn't a match.
+      let match = false
+      try { match = !seen.has(node) && test(node, kind, filters) } catch (error) { continue }
+      if (match) { seen.add(node); out.push(node) }
     }
   }
   return out
@@ -552,6 +734,18 @@ function spec(kind?: string | Filters, filters?: Filters): [string, Filters] {
 
 let allComponents: any[] | null = null
 
+/** The names most like `wanted` (sharing its words, or holding it), best first: for a hint when nothing matched. */
+function closest(names: string[], wanted: string, count = 5): string[] {
+  const words = (text: string) => slug(text).split('-').filter(Boolean)
+  const want = words(wanted)
+  const scored = [...new Set(names)].map((name) => {
+    const have = words(name)
+    const shared = want.filter((w) => have.some((h) => h.startsWith(w) || w.startsWith(h))).length
+    return { name, score: shared + (slug(name).includes(slug(wanted)) ? 1 : 0) }
+  })
+  return scored.filter((item) => item.score > 0).sort((a, b) => b.score - a.score).slice(0, count).map((item) => item.name)
+}
+
 /** A component (or a set's variant) by name, key or id: the file's own, else imported by key. */
 export async function componentFor(spec: unknown, variant?: Record<string, string>): Promise<any> {
   let found: any = null
@@ -578,7 +772,10 @@ export async function componentFor(spec: unknown, variant?: Record<string, strin
       try { found = await figma.importComponentSetByKeyAsync(s) } catch (error2) { found = null }
     }
   }
-  if (!found) fail(`no component "${s}"`, 'List them with $.components() (names, keys and props).')
+  if (!found) {
+    const near = closest((allComponents || []).filter((node: any) => !node.removed && !(node.type === 'COMPONENT' && node.parent && node.parent.type === 'COMPONENT_SET')).map((node: any) => node.name), s)
+    fail(`no component "${s}"`, `${near.length ? `Close ones: ${near.join(', ')}. ` : ''}List them all with $.components() (names, keys and props).`)
+  }
   if (found.type === 'COMPONENT_SET') return pickVariant(found, variant || {})
   if (found.type === 'COMPONENT' && variant && Object.keys(variant).length && found.parent && found.parent.type === 'COMPONENT_SET') {
     return pickVariant(found.parent, { ...(found.variantProperties || {}), ...variant })
@@ -997,7 +1194,7 @@ export class Figuery {
     }, k)
   }
   children(kind?: string | Filters, filters?: Filters): Figuery { const [k, f] = spec(kind, filters); return this.pushStack((nodes) => nodes.flatMap((n) => (n.children || []).filter((c: any) => test(c, k, f)))) }
-  parent(kind?: string | Filters, filters?: Filters): Figuery { const [k, f] = spec(kind, filters); return this.pushStack((nodes) => nodes.map((n) => n.parent).filter((p) => p && p.type !== 'DOCUMENT' && test(p, k, f))) }
+  parent(kind?: string | Filters, filters?: Filters): Figuery { const [k, f] = spec(kind, filters); return this.pushStack((nodes) => nodes.map(parentOf).filter((p) => p && p.type !== 'DOCUMENT' && test(p, k, f))) }
   parents(kind?: string | Filters, filters?: Filters): Figuery {
     const [k, f] = spec(kind, filters)
     return this.pushStack((nodes) => nodes.flatMap((n) => { const out: any[] = []; for (let p = n.parent; p && p.type !== 'DOCUMENT'; p = p.parent) if (test(p, k, f)) out.push(p); return out }))
@@ -1005,7 +1202,7 @@ export class Figuery {
   /** The nearest of a kind: the layer itself, or the first parent up. */
   closest(kind: string | Filters, filters?: Filters): Figuery {
     const [k, f] = spec(kind, filters)
-    return this.pushStack((nodes) => nodes.map((n) => { for (let p = n; p && p.type !== 'DOCUMENT'; p = p.parent) if (test(p, k, f)) return p; return null }).filter(Boolean))
+    return this.pushStack((nodes) => nodes.map((n) => { for (let p = n; p && p.type !== 'DOCUMENT'; p = parentOf(p)) if (test(p, k, f)) return p; return null }).filter(Boolean))
   }
   siblings(kind?: string | Filters, filters?: Filters): Figuery { const [k, f] = spec(kind, filters); return this.pushStack((nodes) => nodes.flatMap((n) => (n.parent ? n.parent.children : []).filter((c: any) => c !== n && test(c, k, f)))) }
   next(kind?: string | Filters, filters?: Filters): Figuery { const [k, f] = spec(kind, filters); return this.pushStack((nodes) => nodes.map((n) => n.parent && n.parent.children[n.parent.children.indexOf(n) + 1]).filter((n) => n && test(n, k, f))) }
@@ -1025,16 +1222,26 @@ export class Figuery {
       const lines: string[] = []
       const walk = async (node: any, d: number) => {
         lines.push(`${'  '.repeat(d)}${await describe(node)}`)
-        // An instance's insides are its component's: its props say what's set.
-        if (node.type === 'INSTANCE' || d >= depth || !('children' in node)) return
-        for (const child of node.children) await walk(child, d + 1)
+        if (d >= depth || !('children' in node)) return
+        // An instance's insides are its component's (its props say what's set), but for its
+        // slots: what's in a slot is the designer's own, a screen's content in a shell.
+        // A shell's own visible parts (its header, its bars) show too: an instance as one line (its props
+        // are what's set), a frame with its insides (its words and icons are overrides); hidden ones don't.
+        const shell = node.type === 'INSTANCE' && node.children.some((child: any) => child.type === 'SLOT')
+        for (const child of node.children) {
+          if (node.type !== 'INSTANCE' || child.type === 'SLOT') await walk(child, d + 1)
+          else if (shell && child.visible !== false) {
+            if (child.type === 'INSTANCE') lines.push(`${'  '.repeat(d + 1)}${await describe(child)}`)
+            else await walk(child, d + 1)
+          }
+        }
       }
       for (const node of nodes) await walk(node, 0)
       return options.max ? budgeted(lines, options.offset ?? 0, options.max) : lines.join('\n')
     })
   }
-  /** What looks wrong in these layers and inside them: zero sizes, empty or clipped text, parts cut off, fill inside hug. */
-  lint(): Promise<string[]> { return this._read((nodes) => lintNodes(nodes)) }
+  /** What looks wrong in these layers and inside them: zero sizes, empty or clipped text, parts cut off, fill inside hug; then what's off the file's system (lintNodes). */
+  lint(options: { system?: boolean } = {}): Promise<string[]> { return this._read((nodes) => lintNodes(nodes, options)) }
   describe(): Promise<string[]> { return this._read(async (nodes) => Promise.all(nodes.map(describe))) }
 
   // ── Attributes: Figma's own properties, by name ──
@@ -1170,7 +1377,20 @@ export class Figuery {
   }
 
   show(): Figuery { return this._apply('show', (node) => this._scope.set(node, 'visible', true)) }
-  hide(): Figuery { return this._apply('hide', (node) => this._scope.set(node, 'visible', false)) }
+  hide(): Figuery {
+    // The components this selection was found in (for fitAround, where Figma can't walk up from a layer).
+    const owners = async () => {
+      for (let q = this._prev; q; q = q._prev) {
+        const found = (await q._p).filter((n: any) => n && n.type === 'INSTANCE')
+        if (found.length) return found
+      }
+      return []
+    }
+    return this._apply('hide', async (node) => {
+      this._scope.set(node, 'visible', false)
+      await fitAround(this._scope, node, owners)
+    })
+  }
   toggle(state?: boolean): Figuery { return this._apply('toggle', (node) => this._scope.set(node, 'visible', state === undefined ? !node.visible : state)) }
   lock(state = true): Figuery { return this._apply('lock', (node) => this._scope.set(node, 'locked', state)) }
   unlock(): Figuery { return this.lock(false) }
@@ -1465,7 +1685,7 @@ export class Figuery {
     const s = this._scope
     return this.pushStack(async (nodes) => {
       const targets = await resolveInput(s, target)
-      if (!targets.length) fail(`${op}: the target matched nothing`, '')
+      if (!targets.length) fail(`${op}: the target matched nothing`, 'Check its id or filters against the outline: the layer may have moved, or been renamed.')
       const out: any[] = []
       targets.forEach((t, ti) => {
         const batch = ti === 0 ? nodes : nodes.map((n) => s.make(n.clone()))
@@ -1623,10 +1843,16 @@ export class Figuery {
     return this.pushStack(async (nodes) => {
       const out: any[] = []
       for (let i = 0; i < nodes.length; i++) {
-        const host = content === undefined ? nodes[i].parent : nodes[i]
+        let host = content === undefined ? nodes[i].parent : nodes[i]
+        // A shell's instance takes no layers of its own: an overlay goes over its slot (the page's area).
+        if (host.type === 'INSTANCE') host = (host.children || []).find((child: any) => child.type === 'SLOT') || fail(`#${host.id} is an instance: overlay a frame, or a shell with a slot`, 'Overlay on the screen frame, or detach the instance first.')
         const layers = content === undefined ? [nodes[i]] : await this._content(content, null, i, nodes[i])
-        for (const layer of layers) {
-          if (layer.parent !== host) moveNode(s, layer, () => host.appendChild(layer))
+        for (let layer of layers) {
+          if (layer.parent !== host) {
+            moveNode(s, layer, () => host.appendChild(layer))
+            // Moved into a slot, it's a new layer (an instance sublayer): the one there now.
+            if (host.type === 'SLOT') layer = host.children[host.children.length - 1]
+          }
           if ('layoutMode' in host && host.layoutMode !== 'NONE') s.set(layer, 'layoutPositioning', 'ABSOLUTE')
           applyPending(layer, host)
           const [v, h] = where === 'center' ? ['center', 'center'] : where.includes('-') ? where.split('-') : [where, 'center']
@@ -1667,7 +1893,7 @@ export class Figuery {
   navigateTo(target: Content, options: { trigger?: string; transition?: 'instant' | 'dissolve' | 'smart' | 'move' | 'push' | 'slide'; duration?: number; overlay?: boolean } = {}): Figuery {
     return this._apply('navigateTo', async (node) => {
       const [dest] = await resolveInput(this._scope, target)
-      if (!dest) fail('navigateTo: the target matched nothing', '')
+      if (!dest) fail('navigateTo: the target matched nothing', 'Give the screen to go to by its id (#12:34), from figma_status or the outline.')
       const triggers: Record<string, string> = { click: 'ON_CLICK', tap: 'ON_CLICK', hover: 'ON_HOVER', press: 'ON_PRESS', drag: 'ON_DRAG' }
       const transitions: Record<string, string> = { dissolve: 'DISSOLVE', smart: 'SMART_ANIMATE', move: 'MOVE_IN', push: 'PUSH', slide: 'SLIDE_IN' }
       const kind = options.transition && options.transition !== 'instant' ? transitions[options.transition] : null
@@ -1875,7 +2101,12 @@ async function setReadableProps(s: Scope, node: any, values: Record<string, unkn
     else if (type === 'VARIANT') {
       const main = syncMain(owner)
       const options: string[] = main && main.parent && main.parent.componentPropertyDefinitions ? main.parent.componentPropertyDefinitions[key].variantOptions || [] : []
-      v = options.find((o) => slug(o) === slug(String(v))) || String(v)
+      // Exactly, else by its stem ("Disabled" for "Disable", "Active" for "Activated"): one option only.
+      const want = slug(String(v))
+      const stem = (x: string) => x.replace(/(d|ed|ing|s)$/, '')
+      const near = options.filter((o) => { const have = slug(o); return have.startsWith(want) || want.startsWith(have) || stem(have) === stem(want) })
+      v = options.find((o) => slug(o) === want) || (near.length === 1 ? near[0] : '') || String(v)
+      if (!options.includes(String(v)) && options.length) fail(`"${owner.name}" has no ${readable(key)} "${values[name]}"`, `Its ${readable(key)} options: ${options.join(', ')}.`)
     }
     if (type === 'TEXT') await loadFontsIn(owner)
     if (owner === node) change[key] = v
@@ -1955,6 +2186,71 @@ async function bindVariable(s: Scope, node: any, key: string, name: unknown): Pr
     node.setBoundVariable(field, variable)
     s.did(node, async () => { node.setBoundVariable(field, old && old.id ? await figma.variables.getVariableByIdAsync(old.id) : null) })
   }
+}
+
+/** A local variable by name (in a collection, when given), else a failure naming the closest. */
+async function localVariable(name: string, collection?: string): Promise<any> {
+  let all = await figma.variables.getLocalVariablesAsync()
+  if (collection) {
+    const c = await collectionFor(collection)
+    all = all.filter((v: any) => v.variableCollectionId === c.id)
+  }
+  const found = all.find((v: any) => v.name === name) || all.find((v: any) => slug(v.name) === slug(name))
+  if (!found) {
+    const near = closest(all.map((v: any) => v.name), name)
+    fail(`no variable "${name}"${collection ? ` in ${collection}` : ''}`, near.length ? `Close ones: ${near.join(', ')}.` : 'List them with await $.variables().')
+  }
+  return found
+}
+
+/** A collection's mode by name, else a failure naming its modes. */
+function modeIn(collection: any, name: string): any {
+  const found = collection.modes.find((m: any) => m.name === name) || collection.modes.find((m: any) => slug(m.name) === slug(name))
+  if (!found) fail(`"${collection.name}" has no mode "${name}"`, `Its modes: ${collection.modes.map((m: any) => m.name).join(', ')}.`)
+  return found
+}
+
+/** A local style by name (of a type, when given), else a failure naming the closest. */
+async function localStyle(name: string, type?: string): Promise<any> {
+  const all = [
+    ...await figma.getLocalPaintStylesAsync(), ...await figma.getLocalTextStylesAsync(), ...await figma.getLocalEffectStylesAsync(),
+    ...(figma.getLocalGridStylesAsync ? await figma.getLocalGridStylesAsync() : []),
+  ].filter((style: any) => !type || style.type === type)
+  const found = all.find((style: any) => style.name === name) || all.find((style: any) => slug(style.name) === slug(name))
+  if (!found) {
+    const near = closest(all.map((style: any) => style.name), name)
+    fail(`no style "${name}"`, near.length ? `Close ones: ${near.join(', ')}.` : 'List them with await $.styles().')
+  }
+  return found
+}
+
+/** Variable scopes by designer words ("fill", "text-fill", "gap", "radius") or Figma's own (ALL_FILLS). */
+const SCOPES: Record<string, string> = {
+  all: 'ALL_SCOPES', fill: 'ALL_FILLS', fills: 'ALL_FILLS', 'frame-fill': 'FRAME_FILL', 'shape-fill': 'SHAPE_FILL', 'text-fill': 'TEXT_FILL',
+  stroke: 'STROKE_COLOR', 'stroke-color': 'STROKE_COLOR', effect: 'EFFECT_COLOR', 'effect-color': 'EFFECT_COLOR',
+  radius: 'CORNER_RADIUS', 'corner-radius': 'CORNER_RADIUS', size: 'WIDTH_HEIGHT', 'width-height': 'WIDTH_HEIGHT', gap: 'GAP', spacing: 'GAP',
+  'stroke-width': 'STROKE_FLOAT', 'effect-size': 'EFFECT_FLOAT', opacity: 'OPACITY', text: 'TEXT_CONTENT', 'text-content': 'TEXT_CONTENT',
+  'font-family': 'FONT_FAMILY', 'font-style': 'FONT_STYLE', 'font-weight': 'FONT_WEIGHT', 'font-size': 'FONT_SIZE', 'line-height': 'LINE_HEIGHT',
+  'letter-spacing': 'LETTER_SPACING', 'paragraph-spacing': 'PARAGRAPH_SPACING', 'paragraph-indent': 'PARAGRAPH_INDENT',
+}
+function scopeOf(word: string): string {
+  const upper = String(word).trim().toUpperCase().replace(/[\s-]+/g, '_')
+  if (Object.values(SCOPES).includes(upper)) return upper
+  const found = SCOPES[slug(word)]
+  if (!found) fail(`no scope "${word}"`, `Scopes: ${Object.keys(SCOPES).join(', ')}.`)
+  return found
+}
+
+/** A variable's settings beside its values. */
+export interface VariableOptions {
+  /** The "how to use" text in Figma's Variables panel. */
+  description?: string
+  /** Where it can be picked: 'fill', 'text-fill', 'stroke', 'gap', 'radius', 'font-size'… or Figma's names. */
+  scopes?: string[]
+  /** What developers see in Dev Mode, per platform. */
+  code?: { web?: string; ios?: string; android?: string }
+  /** Kept out of the published library. */
+  hidden?: boolean
 }
 
 async function collectionFor(name: string): Promise<any> {
@@ -2386,8 +2682,8 @@ async function resolveInput(s: Scope, input: unknown, filters?: Filters, parent:
       if (!ID.test(id)) fail(`"${raw}" isn't a layer id`, "Ids look like #12:34. Find by name with $('any', { name: '…' }).")
       let node: any = null
       for (const root of roots) {
-        if (root.id === id || ORIGIN.get(root) === id) node = root
-        node = node || ('findOne' in root ? root.findOne((n: any) => ORIGIN.get(n) === id || n.id === id) : null)
+        if (root.id === id || ORIGIN.get(root.id) === id) node = root
+        node = node || ('findOne' in root ? root.findOne((n: any) => ORIGIN.get(n.id) === id || n.id === id) : null)
         if (node) break
       }
       if (!node && within === undefined) { try { node = await figma.getNodeByIdAsync(id) } catch (error) { node = null } }
@@ -2452,10 +2748,24 @@ export interface FigueryStatic {
   variables(filter?: string): Promise<string>
   /** Text, paint and effect styles. */
   styles(): Promise<string>
-  /** $.createVariable('Colors', 'brand/500', 'color', { Light: '#6c5ce7', Dark: '#a29bfe' }): the collection and modes are made if missing. */
-  createVariable(collection: string, name: string, type: 'color' | 'number' | 'string' | 'boolean', values: Record<string, unknown> | unknown): Promise<any>
-  /** $.createStyle('paint', 'Brand/Primary', '#6c5ce7') | ('text', 'Body/16', { 'font-family': 'Inter', 'font-size': 16 }) | ('effect', 'Shadow/md', '0 4 12 #0002'). */
-  createStyle(type: 'paint' | 'text' | 'effect' | 'grid', name: string, value: unknown): Promise<any>
+  /**
+   * $.createVariable('Colors', 'brand/500', 'color', { Light: '#6c5ce7', Dark: '#a29bfe' }, { description, scopes: ['fill'], code: { web: 'var(--brand-500)' }, hidden }):
+   * the collection and modes are made if missing; an existing variable is updated.
+   */
+  createVariable(collection: string, name: string, type: 'color' | 'number' | 'string' | 'boolean', values: Record<string, unknown> | unknown, options?: VariableOptions): Promise<any>
+  /** $.createStyle('paint', 'Brand/Primary', '#6c5ce7') | ('text', 'Body/16', { 'font-family': 'Inter', 'font-size': 16 }) | ('effect', 'Shadow/md', '0 4 12 #0002'): one with that name is updated. */
+  createStyle(type: 'paint' | 'text' | 'effect' | 'grid', name: string, value: unknown, options?: { description?: string }): Promise<any>
+  /** $.renameVariable('lavender/1', 'brand/1', 'radix'?): the variable keeps its values and bindings. */
+  renameVariable(name: string, newName: string, collection?: string): Promise<any>
+  /** $.removeVariable('old/grey', 'Colors'?): gone when the script finishes (a failed script keeps it). */
+  removeVariable(name: string, collection?: string): Promise<void>
+  renameCollection(name: string, newName: string): Promise<any>
+  /** The collection and all its variables. */
+  removeCollection(name: string): Promise<void>
+  renameMode(collection: string, mode: string, newName: string): Promise<any>
+  removeMode(collection: string, mode: string): Promise<void>
+  renameStyle(name: string, newName: string): Promise<any>
+  removeStyle(name: string): Promise<void>
   /** Runs fn, then makes it one step in Figma's undo. */
   transaction<T>(fn: () => T | Promise<T>): Promise<T>
   extend(target: any, ...sources: any[]): any
@@ -2546,55 +2856,166 @@ export function figuery(options: FigueryOptions = {}): FigueryStatic {
     `fill: ${(await figma.getLocalPaintStylesAsync()).map((x: any) => x.name).join(', ') || '(none)'}`,
     `effect: ${(await figma.getLocalEffectStylesAsync()).map((x: any) => x.name).join(', ') || '(none)'}`,
   ].join('\n'))
-  $.createVariable = (collectionName, name, type, values) => s.enqueue(async () => {
+  // What a script makes or changes outside its layers (variables, styles) is undone too when it fails.
+  const undoable = (undo: () => void | Promise<void>) => { if (s.atomic) s.undo.push(undo) }
+  // A removal waits for commit, as a layer's does, so a failed script keeps what it would have removed.
+  const removeLater = (remove: () => void) => {
+    if (!s.atomic) { remove(); return }
+    const entry = { removed: false, remove: () => { entry.removed = true; remove() } }
+    s.removed.push(entry)
+    s.undo.push(() => { s.removed.splice(s.removed.indexOf(entry), 1) })
+  }
+  /** Sets a field, and puts it back if the script fails. */
+  const change = (target: any, field: string, value: unknown) => {
+    const old = target[field]
+    target[field] = value
+    undoable(() => { try { target[field] = old } catch (error) { /* gone */ } })
+  }
+  $.createVariable = (collectionName, name, type, values, options = {}) => s.enqueue(async () => {
     const collections = await figma.variables.getLocalVariableCollectionsAsync()
     let collection = collections.find((c: any) => c.name === collectionName) || collections.find((c: any) => slug(c.name) === slug(collectionName))
-    if (!collection) collection = figma.variables.createVariableCollection(collectionName)
+    if (!collection) {
+      const made = (collection = figma.variables.createVariableCollection(collectionName))
+      undoable(() => { try { made.remove() } catch (error) { /* gone */ } })
+    }
     const figmaType = ({ color: 'COLOR', number: 'FLOAT', float: 'FLOAT', string: 'STRING', boolean: 'BOOLEAN' } as Record<string, string>)[type] || 'STRING'
     const local = await figma.variables.getLocalVariablesAsync()
-    const variable = local.find((v: any) => v.name === name && v.variableCollectionId === collection.id) || figma.variables.createVariable(name, collection, figmaType)
+    let variable = local.find((v: any) => v.name === name && v.variableCollectionId === collection.id)
+    if (!variable) {
+      const made = (variable = figma.variables.createVariable(name, collection, figmaType))
+      undoable(() => { try { made.remove() } catch (error) { /* gone */ } })
+    }
     const byMode = values && typeof values === 'object' && !parseColor(values) ? values as Record<string, unknown> : { [collection.modes[0].name]: values }
     for (const modeName of Object.keys(byMode)) {
       let mode = collection.modes.find((m: any) => slug(m.name) === slug(modeName))
       if (!mode) {
-        if (collection.modes.length === 1 && Object.keys(byMode).length > 1 && /^mode/i.test(collection.modes[0].name)) { collection.renameMode(collection.modes[0].modeId, modeName); mode = collection.modes[0] }
-        else mode = collection.modes.find((m: any) => m.modeId === collection.addMode(modeName))
+        if (collection.modes.length === 1 && Object.keys(byMode).length > 1 && /^mode/i.test(collection.modes[0].name)) {
+          const first = collection.modes[0]
+          const before = first.name
+          collection.renameMode(first.modeId, modeName)
+          undoable(() => { try { collection.renameMode(first.modeId, before) } catch (error) { /* gone */ } })
+          mode = collection.modes[0]
+        } else {
+          const modeId = collection.addMode(modeName)
+          undoable(() => { try { collection.removeMode(modeId) } catch (error) { /* gone */ } })
+          mode = collection.modes.find((m: any) => m.modeId === modeId)
+        }
       }
       const raw = byMode[modeName]
       const color = figmaType === 'COLOR' ? parseColor(raw) : null
       const value = typeof raw === 'string' && raw.startsWith('$') ? figma.variables.createVariableAlias(await variableFor(raw)) : color ? { r: color.r, g: color.g, b: color.b, a: color.a } : figmaType === 'FLOAT' ? px(raw) : raw
-      variable.setValueForMode(mode.modeId, value)
+      const old = variable.valuesByMode ? variable.valuesByMode[mode.modeId] : undefined
+      const target = variable
+      const modeId = mode.modeId
+      variable.setValueForMode(modeId, value)
+      if (old !== undefined) undoable(() => { try { target.setValueForMode(modeId, old) } catch (error) { /* gone */ } })
+    }
+    if (options.description !== undefined) change(variable, 'description', options.description)
+    if (options.scopes) change(variable, 'scopes', options.scopes.map(scopeOf))
+    if (options.hidden !== undefined) change(variable, 'hiddenFromPublishing', options.hidden)
+    for (const [platform, value] of Object.entries(options.code || {})) {
+      const key = ({ web: 'WEB', ios: 'iOS', android: 'ANDROID' } as Record<string, string>)[platform.toLowerCase()]
+      if (!key || typeof value !== 'string') continue
+      const old = variable.codeSyntax ? variable.codeSyntax[key] : undefined
+      const target = variable
+      variable.setVariableCodeSyntax(key, value)
+      undoable(() => { try { old ? target.setVariableCodeSyntax(key, old) : target.removeVariableCodeSyntax(key) } catch (error) { /* gone */ } })
     }
     variableCache.delete(name)
     s.note(`variable ${name}`)
     return variable
   })
-  $.createStyle = (type, name, value) => s.enqueue(async () => {
-    let style: any
-    if (type === 'paint') {
-      style = figma.createPaintStyle()
+  $.renameVariable = (name, newName, collection) => s.enqueue(async () => {
+    const variable = await localVariable(name, collection)
+    const old = variable.name
+    change(variable, 'name', newName)
+    // Names read before (outlines, listings) are by id: the new one from now on, the old one back on a rollback.
+    variableNames.set(variable.id, newName)
+    undoable(() => { variableNames.set(variable.id, old) })
+    variableCache.delete(name)
+    variableCache.delete(newName)
+    s.note(`variable ${name} → ${newName}`)
+    return variable
+  })
+  $.removeVariable = (name, collection) => s.enqueue(async () => {
+    const variable = await localVariable(name, collection)
+    removeLater(() => { variable.remove(); variableNames.delete(variable.id) })
+    variableCache.delete(name)
+    s.note(`variable ${name} removed`)
+  })
+  $.renameCollection = (name, newName) => s.enqueue(async () => {
+    const collection = await collectionFor(name)
+    change(collection, 'name', newName)
+    s.note(`variable collection ${name} → ${newName}`)
+    return collection
+  })
+  $.removeCollection = (name) => s.enqueue(async () => {
+    const collection = await collectionFor(name)
+    removeLater(() => collection.remove())
+    variableCache.clear()
+    s.note(`variable collection ${name} removed`)
+  })
+  $.renameMode = (collectionName, modeName, newName) => s.enqueue(async () => {
+    const collection = await collectionFor(collectionName)
+    const mode = modeIn(collection, modeName)
+    const old = mode.name
+    collection.renameMode(mode.modeId, newName)
+    undoable(() => { try { collection.renameMode(mode.modeId, old) } catch (error) { /* gone */ } })
+    s.note(`variable mode ${collection.name}/${old} → ${newName}`)
+    return collection
+  })
+  $.removeMode = (collectionName, modeName) => s.enqueue(async () => {
+    const collection = await collectionFor(collectionName)
+    const mode = modeIn(collection, modeName)
+    if (collection.modes.length < 2) fail(`"${collection.name}" has only "${mode.name}"`, 'A collection keeps one mode at least: rename it instead.')
+    removeLater(() => collection.removeMode(mode.modeId))
+    s.note(`variable mode ${collection.name}/${mode.name} removed`)
+  })
+  $.renameStyle = (name, newName) => s.enqueue(async () => {
+    const style = await localStyle(name)
+    change(style, 'name', newName)
+    s.note(`style ${name} → ${newName}`)
+    return style
+  })
+  $.removeStyle = (name) => s.enqueue(async () => {
+    const style = await localStyle(name)
+    removeLater(() => style.remove())
+    s.note(`style ${name} removed`)
+  })
+  $.createStyle = (type, name, value, options = {}) => s.enqueue(async () => {
+    const figmaType = ({ paint: 'PAINT', text: 'TEXT', effect: 'EFFECT', grid: 'GRID' } as Record<string, string>)[type] || 'TEXT'
+    // One with that name is updated, not made twice (its old values come back if the script fails).
+    let style: any = null
+    try { style = await localStyle(name, figmaType) } catch (error) { style = null }
+    const isNew = !style
+    if (isNew) {
+      style = figmaType === 'PAINT' ? figma.createPaintStyle() : figmaType === 'EFFECT' ? figma.createEffectStyle() : figmaType === 'GRID' ? figma.createGridStyle() : figma.createTextStyle()
+      const made = style
+      undoable(() => { try { made.remove() } catch (error) { /* gone */ } })
+    }
+    const set = (field: string, next: unknown) => (isNew ? (style[field] = next) : change(style, field, next))
+    if (figmaType === 'PAINT') {
       const { paints } = await paintsFor(value)
-      style.paints = paints || []
-    } else if (type === 'effect') {
-      style = figma.createEffectStyle()
-      style.effects = typeof value === 'string' ? shadows(value) : value
-    } else if (type === 'grid') {
-      style = figma.createGridStyle()
-      style.layoutGrids = value
+      set('paints', paints || [])
+    } else if (figmaType === 'EFFECT') {
+      set('effects', typeof value === 'string' ? shadows(value) : value)
+    } else if (figmaType === 'GRID') {
+      set('layoutGrids', value)
     } else {
-      style = figma.createTextStyle()
       const v = Object.fromEntries(Object.entries(value as Record<string, unknown>).map(([k, x]) => [normalKey(k), x]))
-      const family = String(v['font-family'] || 'Inter')
+      const family = String(v['font-family'] || (isNew ? 'Inter' : style.fontName.family))
       const fontStyle = await fontStyleFor(family, (v['font-weight'] as any) ?? 400, v['font-style'] === 'italic')
       await loadFont({ family, style: fontStyle })
-      style.fontName = { family, style: fontStyle }
-      if (v['font-size'] !== undefined) style.fontSize = px(v['font-size'])
-      if (v['line-height'] !== undefined) style.lineHeight = lineHeight(v['line-height'])
-      if (v['letter-spacing'] !== undefined) style.letterSpacing = spacing(v['letter-spacing'])
-      if (v['text-case'] !== undefined) style.textCase = textCase(v['text-case'])
+      if (!isNew) await loadFont(style.fontName)
+      set('fontName', { family, style: fontStyle })
+      if (v['font-size'] !== undefined) set('fontSize', px(v['font-size']))
+      if (v['line-height'] !== undefined) set('lineHeight', lineHeight(v['line-height']))
+      if (v['letter-spacing'] !== undefined) set('letterSpacing', spacing(v['letter-spacing']))
+      if (v['text-case'] !== undefined) set('textCase', textCase(v['text-case']))
     }
-    style.name = name
-    s.note(`style ${name}`)
+    if (isNew) style.name = name
+    if (options.description !== undefined) set('description', options.description)
+    s.note(`style ${name}${isNew ? '' : ' updated'}`)
     return style
   })
   $.transaction = async (fn) => {

@@ -112,6 +112,7 @@ const primary = { id: 'V:1', name: 'color/primary', key: 'vk', resolvedType: 'CO
 const bold = { id: 'S:bold', type: 'TEXT', name: 'Body/16 Bold', key: 'sk', fontName: { family: 'Inter', style: 'Bold' } }
 const theme = { id: 'C:1', name: 'Theme', modes: [{ name: 'Light', modeId: 'm1' }, { name: 'Dark', modeId: 'm2' }], variableIds: ['V:1'] }
 
+const made = { collections: [], variables: [], paints: [] }
 const onPage = (node) => { page.appendChild(node); return node }
 
 globalThis.figma = {
@@ -121,7 +122,8 @@ globalThis.figma = {
   getNodeByIdAsync: async (id) => (root.id === id ? root : root.findAll((n) => n.id === id)[0] || null),
   getNodeById: (id) => (root.id === id ? root : root.findAll((n) => n.id === id)[0] || null),
   getStyleByIdAsync: async (id) => (id === bold.id ? bold : null), getStyleById: (id) => (id === bold.id ? bold : null),
-  getLocalTextStylesAsync: async () => [bold], getLocalPaintStylesAsync: async () => [], getLocalEffectStylesAsync: async () => [], getLocalGridStylesAsync: async () => [],
+  getLocalTextStylesAsync: async () => [bold], getLocalPaintStylesAsync: async () => made.paints.slice(), getLocalEffectStylesAsync: async () => [], getLocalGridStylesAsync: async () => [],
+  createPaintStyle: () => { const style = { type: 'PAINT', id: `S:p${made.paints.length + 1}`, name: '', paints: [], description: '', remove() { made.paints.splice(made.paints.indexOf(style), 1) } }; made.paints.push(style); return style },
   importComponentByKeyAsync: async () => { throw new Error('no') }, importComponentSetByKeyAsync: async () => { throw new Error('no') }, importStyleByKeyAsync: async () => { throw new Error('no') },
   createComponent: () => new Node('COMPONENT'),
   // As in Figma, a new layer starts on the current page.
@@ -133,8 +135,34 @@ globalThis.figma = {
   combineAsVariants: (members, parent) => { const s = new Node('COMPONENT_SET', { name: 'Set' }); parent.appendChild(s); for (const m of members) s.appendChild(m); return s },
   variables: {
     getVariableByIdAsync: async (id) => (id === primary.id ? primary : null), getVariableById: (id) => (id === primary.id ? primary : null),
-    getLocalVariablesAsync: async () => [primary],
-    getLocalVariableCollectionsAsync: async () => [theme],
+    getLocalVariablesAsync: async () => [primary, ...made.variables],
+    getLocalVariableCollectionsAsync: async () => [theme, ...made.collections],
+    // Variables and collections a script makes (and removes again on a rollback).
+    createVariableCollection: (name) => {
+      let n = 1
+      const c = {
+        id: `C:new${made.collections.length + 1}`, name, modes: [{ name: 'Mode 1', modeId: 'n1' }],
+        get variableIds() { return made.variables.filter((v) => v.variableCollectionId === c.id).map((v) => v.id) },
+        addMode(modeName) { const modeId = `n${++n}`; this.modes.push({ name: modeName, modeId }); return modeId },
+        renameMode(modeId, modeName) { this.modes.find((m) => m.modeId === modeId).name = modeName },
+        removeMode(modeId) { this.modes = this.modes.filter((m) => m.modeId !== modeId) },
+        remove() { made.collections.splice(made.collections.indexOf(c), 1) },
+      }
+      made.collections.push(c)
+      return c
+    },
+    createVariable: (name, collection, resolvedType) => {
+      const v = {
+        id: `V:new${made.variables.length + 1}`, name, resolvedType, variableCollectionId: collection.id, valuesByMode: {},
+        description: '', scopes: ['ALL_SCOPES'], hiddenFromPublishing: false, codeSyntax: {},
+        setValueForMode(modeId, value) { this.valuesByMode[modeId] = value },
+        setVariableCodeSyntax(platform, value) { this.codeSyntax = { ...this.codeSyntax, [platform]: value } },
+        removeVariableCodeSyntax(platform) { const next = { ...this.codeSyntax }; delete next[platform]; this.codeSyntax = next },
+        remove() { made.variables.splice(made.variables.indexOf(v), 1) },
+      }
+      made.variables.push(v)
+      return v
+    },
     importVariableByKeyAsync: async () => { throw new Error('no') },
     setBoundVariableForPaint: (paint, field, v) => ({ ...paint, boundVariables: { color: { id: v.id } } }),
   },

@@ -137,10 +137,202 @@ const ok = (c, msg) => { if (!c) { console.log('FAIL:', msg); process.exitCode =
   shot.remove()
 }
 
+// ── Reading: an outline goes into an instance's slots, not its other insides ──
+{
+  const shell = file.instanceOf(toast)
+  // The template's own content, hidden in the shell (what a slot replaces).
+  for (const child of shell.children) child.visible = false
+  const slot = new file.Node('SLOT', { name: 'Content' })
+  const own = new file.Text({ name: 'Heading', characters: 'How was your delivery?' })
+  slot.appendChild(own)
+  shell.appendChild(slot)
+  screen.appendChild(shell)
+  const lines = (await figuery({ root: screen })('#' + shell.id).outline(4)).split('\n')
+  ok(lines.some((line) => line.includes('#' + own.id)) && !lines.some((line) => line.includes('"Message"')), "an outline shows what's in a shell's slot, not the template's hidden layers")
+  const bar = file.instanceOf(toast)
+  bar.name = 'Title Bar'
+  shell.appendChild(bar)
+  const heading = new file.Text({ name: 'Heading', characters: 'Shoes' })
+  const header = new file.Node('FRAME', { name: 'Header' })
+  header.appendChild(heading)
+  shell.appendChild(header)
+  const withBar = (await figuery({ root: screen })('#' + shell.id).outline(4)).split('\n')
+  ok(withBar.some((line) => line.includes('#' + bar.id)) && withBar.filter((line) => line.includes('"Message"')).length === 0, "and its own visible parts: an instance as one line")
+  ok(withBar.some((line) => line.includes('#' + heading.id)), "a frame with its words")
+  shell.remove()
+}
+
 // ── Text ranges ──
 {
   const $ = figuery({ root: screen })
   $('#' + title.id).range(0, 3).set({ fontWeight: 700, color: '#e5484d' })
   await $.settle()
   ok(!$.error && title.rangeFont && title.rangeFont.s === 0 && title.rangeFont.e === 3 && title.rangeFont.f.style === 'Bold', ".range().set() takes .set()'s words, color included")
+}
+
+// ── Lint: what's off the file's system ──
+{
+  const { lintNodes, componentFor } = await import(pathToFileURL(outfile).href)
+  const check = figma.createFrame()
+  check.name = 'Check'
+  check.fills = [{ type: 'SOLID', color: { r: 1, g: 1, b: 1 }, boundVariables: { color: { id: 'V:1' } } }]
+  const styled = figma.createText()
+  Object.assign(styled, { name: 'Styled', characters: 'Hello', textStyleId: 'S:bold', fills: [{ type: 'SOLID', color: { r: 0, g: 0, b: 0 } }] })
+  const faint = figma.createText()
+  Object.assign(faint, { name: 'Faint', characters: 'Hard to read', textStyleId: '', fills: [{ type: 'SOLID', color: { r: 0.85, g: 0.85, b: 0.85 } }] })
+  const loose = figma.createFrame()
+  loose.name = 'Frame 12'
+  loose.fills = [{ type: 'SOLID', color: { r: 0.1, g: 0.2, b: 0.9 } }]
+  const tiny = figma.createFrame()
+  Object.assign(tiny, { type: 'INSTANCE', name: 'Icon button', width: 16, height: 16, fills: [] })
+  for (const n of [styled, faint, loose, tiny]) check.appendChild(n)
+  const found = lintNodes([check])
+  ok(found.some((l) => /"Frame 12" fill #1A33E6 isn't one of the system's colours/i.test(l)), 'lint: a loose colour on a screen that binds its colours')
+  ok(found.some((l) => /"Faint" has no text style/.test(l)) && !found.some((l) => /"Styled" has no text style/.test(l)), 'lint: text with no style, where others have one')
+  ok(found.some((l) => /"Faint" is hard to read: contrast 1\.\d:1/.test(l)) && !found.some((l) => /"Styled" is hard/.test(l)), 'lint: low contrast against the frame behind')
+  ok(found.some((l) => /"Frame 12" has Figma's default name/.test(l)), "lint: Figma's default names")
+  ok(found.some((l) => /"Icon button" is 16×16, small to tap/.test(l)), 'lint: a small tap target')
+  ok(lintNodes([detachedButton]).some((l) => /detached component/.test(l)), 'lint: a detached component')
+  ok(!lintNodes([check], { system: false }).some((l) => /system|text style|contrast|default name|tap/.test(l)), 'lint({ system: false }): layout only')
+  const hidden = figma.createFrame()
+  Object.assign(hidden, { name: 'Hidden bar', visible: false })
+  const insideHidden = figma.createText()
+  Object.assign(insideHidden, { name: 'Clock', characters: '9:41', textStyleId: '', fills: [{ type: 'SOLID', color: { r: 1, g: 1, b: 1 } }] })
+  hidden.appendChild(insideHidden)
+  check.appendChild(hidden)
+  ok(!lintNodes([check]).some((l) => /"Clock"|"Hidden bar"/.test(l)), 'lint: nothing inside a hidden layer')
+  check.remove()
+  let hint = ''
+  try { await componentFor('Button Primary') } catch (error) { hint = error.hint }
+  ok(/Close ones: Button/.test(hint), 'no component: the closest names in the hint')
+}
+
+// ── Variables: made in a script, and undone with it ──
+{
+  const $ = figuery({ root: screen, atomic: true })
+  $.createVariable('radix', 'lavender/1', 'color', { Light: '#fdfdff', Dark: '#141522' })
+  $.createVariable('radix', 'lavender/9', 'color', { Light: '#6e56cf', Dark: '#6e56cf' })
+  await $.settle()
+  const collections = await figma.variables.getLocalVariableCollectionsAsync()
+  const radix = collections.find((c) => c.name === 'radix')
+  const made = (await figma.variables.getLocalVariablesAsync()).filter((v) => v.variableCollectionId === radix?.id)
+  ok(!$.error && radix && radix.modes.map((m) => m.name).join() === 'Light,Dark' && made.length === 2 && made[1].valuesByMode[radix.modes[1].modeId].r < 0.5, 'createVariable: a collection with Light and Dark, and its variables')
+  $.commit()
+
+  const $$ = figuery({ root: screen, atomic: true })
+  $$.createVariable('scratch', 'tmp/1', 'color', { Light: '#ffffff', Dark: '#000000' })
+  $$.createVariable('radix', 'lavender/9', 'color', { Light: '#000000' })
+  $$('#nope').text('x')
+  $$('#' + title.id).props({ Label: 'x' })
+  await $$.settle()
+  await $$.rollback()
+  const after = await figma.variables.getLocalVariableCollectionsAsync()
+  const nine = (await figma.variables.getLocalVariablesAsync()).find((v) => v.name === 'lavender/9')
+  ok(!after.some((c) => c.name === 'scratch') && nine.valuesByMode[radix.modes[0].modeId].b > 0.7, 'a failed script takes back the collection it made and the values it changed')
+}
+
+// ── Variables and styles: settings, renames, removals, updates; a failed script puts them all back ──
+{
+  const all = async () => figma.variables.getLocalVariablesAsync()
+  const $ = figuery({ root: screen, atomic: true })
+  $.createVariable('radix', 'lavender/9', 'color', { Light: '#6e56cf' }, { description: 'Solid backgrounds', scopes: ['fill', 'STROKE_COLOR'], code: { web: 'var(--lavender-9)' }, hidden: true })
+  $.createStyle('paint', 'Brand/500', '#6c5ce7')
+  $.createStyle('paint', 'Brand/500', '#00ff00', { description: 'Updated' })
+  await $.settle()
+  const nine = (await all()).find((v) => v.name === 'lavender/9')
+  const paints = await figma.getLocalPaintStylesAsync()
+  ok(!$.error && nine.description === 'Solid backgrounds' && nine.scopes.join() === 'ALL_FILLS,STROKE_COLOR' && nine.codeSyntax.WEB === 'var(--lavender-9)' && nine.hiddenFromPublishing === true, 'createVariable: description, scopes (designer words or Figma\'s), code syntax, hidden')
+  ok(paints.length === 1 && paints[0].description === 'Updated' && paints[0].paints[0].color.g > 0.9, 'createStyle: a second call with the name updates the style, never a duplicate')
+  $.commit()
+
+  const $$ = figuery({ root: screen, atomic: true })
+  $$.renameVariable('lavender/9', 'brand/9', 'radix')
+  $$.renameMode('radix', 'Light', 'Day')
+  $$.renameCollection('radix', 'Brand')
+  $$.renameStyle('Brand/500', 'Brand/Primary')
+  $$.removeVariable('lavender/1')
+  $$.removeStyle('Brand/Primary')
+  $$.createVariable('Brand', 'brand/9', 'color', { Day: '#000000' }, { scopes: ['gap'], code: { web: 'var(--x)' } })
+  await $$.settle()
+  const renamed = (await all()).find((v) => v.id === nine.id)
+  ok(/brand\/9/.test(await $$.variables()) && !/lavender\/9/.test(await $$.variables()), 'a renamed variable is listed by its new name at once')
+  ok(!$$.error && renamed.name === 'brand/9' && (await figma.variables.getLocalVariableCollectionsAsync()).some((c) => c.name === 'Brand' && c.modes[0].name === 'Day') && (await all()).some((v) => v.name === 'lavender/1'), 'renames apply at once; removals wait for the script to finish')
+  $$('#' + title.id).props({ Label: 'x' })
+  await $$.settle()
+  await $$.rollback()
+  const back = (await all()).find((v) => v.id === nine.id)
+  const radix = (await figma.variables.getLocalVariableCollectionsAsync()).find((c) => c.name === 'radix')
+  ok(back.name === 'lavender/9' && radix && radix.modes[0].name === 'Light' && back.scopes.join() === 'ALL_FILLS,STROKE_COLOR' && back.codeSyntax.WEB === 'var(--lavender-9)' && back.valuesByMode[radix.modes[0].modeId].b > 0.7 && (await figma.getLocalPaintStylesAsync())[0]?.name === 'Brand/500' && (await all()).some((v) => v.name === 'lavender/1'), 'a failed script puts back names, modes, settings and values, and removes nothing')
+
+  const $3 = figuery({ root: screen, atomic: true })
+  $3.removeVariable('lavender/1', 'radix')
+  $3.removeStyle('Brand/500')
+  await $3.settle()
+  $3.commit()
+  ok(!(await all()).some((v) => v.name === 'lavender/1') && !(await figma.getLocalPaintStylesAsync()).length, 'removals happen when the script finishes')
+
+  const $4 = figuery({ root: screen, atomic: true })
+  $4.renameVariable('lavender/99', 'x')
+  await $4.settle()
+  ok(/no variable "lavender\/99"/.test(String($4.error && $4.error.message)) && /Close ones: lavender\/9/.test($4.error.hint), 'a name that isn\'t there fails with the closest')
+}
+
+// Text matches ignore the spaces around it.
+{
+  const $ = figuery({ root: screen })
+  const spaced = figma.createText()
+  Object.assign(spaced, { name: 'Dismiss', characters: '  No thanks' })
+  screen.appendChild(spaced)
+  ok((await $('text', { text: 'No thanks' }).get()).length === 1 && (await $('text', { text: 'no THANKS' }).get()).length === 1, 'text and names match ignoring case and surrounding spaces')
+  spaced.remove()
+}
+
+// Hiding part of a component's instance: the columns around it hug what's left (no gap); outside an instance, nothing changes.
+{
+  const $ = figuery({ root: screen })
+  const card = figma.createFrame()
+  Object.assign(card, { type: 'INSTANCE', name: 'Message', layoutMode: 'VERTICAL', layoutSizingVertical: 'FIXED' })
+  const body = figma.createFrame()
+  Object.assign(body, { name: 'Body', layoutMode: 'VERTICAL', layoutSizingVertical: 'FIXED' })
+  const actions = figma.createFrame()
+  Object.assign(actions, { name: 'Actions' })
+  body.appendChild(actions)
+  card.appendChild(body)
+  screen.appendChild(card)
+  const plain = figma.createFrame()
+  Object.assign(plain, { name: 'Plain', layoutMode: 'VERTICAL', layoutSizingVertical: 'FIXED' })
+  const inside = figma.createFrame()
+  plain.appendChild(inside)
+  screen.appendChild(plain)
+  $('#' + actions.id).hide()
+  $('#' + inside.id).hide()
+  await $.settle()
+  ok(!actions.visible && body.layoutSizingVertical === 'HUG' && card.layoutSizingVertical === 'HUG' && plain.layoutSizingVertical === 'FIXED', 'hiding inside an instance: its columns hug what is left; elsewhere nothing changes')
+  card.remove(); plain.remove()
+}
+
+// Inside a component placed in another's slot, Figma can't read a layer's parent: hiding still
+// works, and the columns hug from the component down; .parent() says what to do instead.
+{
+  const $ = figuery({ root: screen })
+  const flag = figma.createFrame()
+  Object.assign(flag, { type: 'INSTANCE', name: 'Flag', layoutMode: 'VERTICAL', layoutSizingVertical: 'FIXED' })
+  const body = figma.createFrame()
+  Object.assign(body, { name: 'Frame 6', layoutMode: 'VERTICAL', layoutSizingVertical: 'FIXED' })
+  const row = figma.createFrame()
+  Object.assign(row, { name: 'Frame 5' })
+  body.appendChild(row)
+  flag.appendChild(body)
+  screen.appendChild(flag)
+  flag.findAllWithCriteria = ({ types }) => [body, row].filter((n) => types.includes(n.type))
+  Object.defineProperty(row, 'parent', { get() { throw new Error('in get_parent: The node does not exist') }, configurable: true })
+  $('instance', { name: 'Flag' }).find('frame', { name: 'Frame 5' }).hide()
+  await $.settle()
+  ok(!$.error && row.visible === false && body.layoutSizingVertical === 'HUG' && flag.layoutSizingVertical === 'HUG', 'hiding in a slotted component: hidden, and the columns hug from the component down')
+  const $$ = figuery({ root: screen })
+  $$('instance', { name: 'Flag' }).find('frame', { name: 'Frame 5' }).parent().hide()
+  await $$.settle()
+  ok($$.error && /can't reach this layer's parent/.test($$.error.message) && /find\('frame', \{ name/.test($$.error.hint), ".parent() where Figma can't: a failure with what to do")
+  delete row.parent
+  flag.remove()
 }
