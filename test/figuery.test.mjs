@@ -159,6 +159,28 @@ const ok = (c, msg) => { if (!c) { console.log('FAIL:', msg); process.exitCode =
   const withBar = (await figuery({ root: screen })('#' + shell.id).outline(4)).split('\n')
   ok(withBar.some((line) => line.includes('#' + bar.id)) && withBar.filter((line) => line.includes('"Message"')).length === 0, "and its own visible parts: an instance as one line")
   ok(withBar.some((line) => line.includes('#' + heading.id)), "a frame with its words")
+  // A placed component's own words that no property drives: a line each, with its id.
+  const row = file.instanceOf(toast)
+  const amount = new file.Text({ name: 'Amount', characters: '$0' })
+  row.appendChild(amount)
+  shell.children.find((child) => child.type === 'SLOT').appendChild(row)
+  const withRow = (await figuery({ root: screen })('#' + shell.id).outline(6)).split('\n')
+  ok(withRow.some((line) => line.includes('#' + amount.id) && line.includes('"$0"')) && !withRow.some((line) => line.includes('"Saved"') && line.includes('text')), "a placed component's own words show with their ids; a property's text stays its property")
+  shell.remove()
+}
+{
+  // A slot deep inside the shell (its body frame, hidden, holds it): the way to it and what's in it show.
+  const shell = file.instanceOf(toast)
+  for (const child of shell.children) child.visible = false
+  const body = new file.Node('FRAME', { name: 'Body', visible: false })
+  const slot = new file.Node('SLOT', { name: 'Items' })
+  const own = new file.Text({ name: 'Heading', characters: 'Shipping address' })
+  slot.appendChild(own)
+  body.appendChild(slot)
+  shell.appendChild(body)
+  screen.appendChild(shell)
+  const lines = (await figuery({ root: screen })('#' + shell.id).outline(5)).split('\n')
+  ok(lines.some((line) => line.includes('#' + own.id)) && lines.some((line) => line.includes('#' + slot.id)), "a slot deep inside a shell: its content shows, with ids")
   shell.remove()
 }
 
@@ -193,7 +215,8 @@ const ok = (c, msg) => { if (!c) { console.log('FAIL:', msg); process.exitCode =
   ok(found.some((l) => /"Frame 12" has Figma's default name/.test(l)), "lint: Figma's default names")
   ok(found.some((l) => /"Icon button" is 16×16, small to tap/.test(l)), 'lint: a small tap target')
   ok(lintNodes([detachedButton]).some((l) => /detached component/.test(l)), 'lint: a detached component')
-  ok(!lintNodes([check], { system: false }).some((l) => /system|text style|contrast|default name|tap/.test(l)), 'lint({ system: false }): layout only')
+  const plain = lintNodes([check], { system: false })
+  ok(!plain.some((l) => /system|text style|default name/.test(l)) && plain.some((l) => /contrast/.test(l)) && plain.some((l) => /small to tap/.test(l)), 'lint({ system: false }): layout and reading, not the system')
   const hidden = figma.createFrame()
   Object.assign(hidden, { name: 'Hidden bar', visible: false })
   const insideHidden = figma.createText()
@@ -336,3 +359,134 @@ const ok = (c, msg) => { if (!c) { console.log('FAIL:', msg); process.exitCode =
   delete row.parent
   flag.remove()
 }
+
+// A font Figma can't load (not installed) doesn't stop a change to its text: the text is set in Inter
+// at the same weight, and the report says which font and why. A text style in that font is skipped, with a warning.
+{
+  const load = figma.loadFontAsync
+  figma.loadFontAsync = async (font) => { if (font.family === 'Be Vietnam Pro') throw new Error(`The font "${font.family} ${font.style}" could not be loaded`) }
+  const heading = figma.createText()
+  Object.assign(heading, { name: 'Heading', characters: 'Shoes', fontName: { family: 'Be Vietnam Pro', style: 'Bold' } })
+  screen.appendChild(heading)
+  const $ = figuery({ root: screen })
+  $('text', { name: 'Heading' }).text('Offers')
+  await $.settle()
+  const report = $.report()
+  ok(!$.error && heading.characters === 'Offers' && heading.fontName.family === 'Inter' && heading.fontName.style === 'Bold', "a font Figma can't load: the text changes, set in Inter at its weight")
+  ok(report.warnings.some((w) => w.includes('Be Vietnam Pro Bold') && w.includes('Inter')), 'the report names the font that was swapped')
+  ok(!$.report().warnings.some((w) => w.includes('Be Vietnam Pro')), 'and says it once')
+  heading.remove()
+  figma.loadFontAsync = load
+}
+
+// Detach: an instance whose component can't stretch becomes a frame the chain goes on into; a rollback brings it back.
+{
+  const row = file.instanceOf(toast)
+  screen.appendChild(row)
+  const $ = figuery({ root: screen, atomic: true })
+  $('#' + row.id).detach().find('text', { name: 'Message' }).text('Order placed')
+  await $.settle()
+  ok(!$.error && row.type === 'FRAME' && row.detachedInfo && row.children[0].characters === 'Order placed', 'detach: a plain frame, changed through the chain')
+  ok($.report().log.some((line) => /^detach #/.test(line)), 'and the log says what was detached')
+  const instances = () => screen.children.filter((n) => n.type === 'INSTANCE' && n.main === toast && n.visible !== false).length
+  const before = instances()
+  await $.rollback()
+  ok(instances() === before + 1, 'a rollback brings the instance back')
+  for (const n of screen.children.filter((n) => n.main === toast)) n.remove()
+}
+
+// Clone: the copy goes right after its original, in the same parent (Figma itself puts clones on the page).
+{
+  const $ = figuery({ root: screen, atomic: true })
+  const parent = price1.parent
+  const before = parent.children.length
+  $('#' + price1.id).clone()
+  await $.settle()
+  ok(!$.error && parent.children.length === before + 1 && parent.children[parent.children.indexOf(price1) + 1].name === price1.name, 'clone: right after its original, in the same parent')
+  await $.rollback()
+  ok(parent.children.length === before, 'and a rollback takes it away')
+}
+
+// A component made after the file's components were first looked up is still found by name.
+{
+  const $ = figuery({ root: screen, atomic: true })
+  await $.component('Button')
+  const card = new file.Node('FRAME', { name: 'Late Card', width: 20, height: 20 })
+  screen.appendChild(card)
+  $('#' + card.id).toComponent('Late Card')
+  await $.settle()
+  const found = await $.component('Late Card').catch(() => null)
+  ok(found && found.name === 'Late Card', 'a component made since the first lookup is found by name')
+  await $.rollback()
+}
+
+// Arranging: align, distribute, place next to another, fit a frame to its content.
+{
+  const board = new file.Node('FRAME', { name: 'Board', width: 400, height: 400 })
+  const a = new file.Node('FRAME', { name: 'A', x: 10, y: 10, width: 20, height: 20 })
+  const b = new file.Node('FRAME', { name: 'B', x: 50, y: 30, width: 20, height: 40 })
+  const c = new file.Node('FRAME', { name: 'C', x: 130, y: 5, width: 20, height: 20 })
+  for (const n of [a, b, c]) board.appendChild(n)
+  file.page.appendChild(board)
+  const $ = figuery({ root: board, atomic: true })
+  $('frame', { name: ['A', 'B', 'C'] }).align('top')
+  await $.settle()
+  ok(!$.error && a.y === 5 && b.y === 5 && c.y === 5, 'align: every one on the top edge of the box around them')
+  $('frame', { name: ['A', 'B', 'C'] }).distribute('horizontal')
+  await $.settle()
+  ok(b.x === 70, 'distribute: even gaps between the first and the last')
+  $('frame', { name: 'C' }).place('below', '#' + a.id, 8)
+  await $.settle()
+  ok(c.x === a.x && c.y === a.y + a.height + 8, 'place: below another, lined up with it')
+  $('#' + board.id).fit()
+  await $.settle()
+  ok(board.width === 80 && a.x === 0, 'fit: a frame cut to the box around its children')
+  await $.rollback()
+  ok(a.y === 10 && b.x === 50 && board.width === 400, 'and a rollback puts every one back')
+  board.remove()
+}
+
+// Component properties: renamed, a new default, removed; slots made and reset.
+{
+  const comp = new file.Node('COMPONENT', { name: 'Card', defs: { 'Label#9:1': { type: 'TEXT', defaultValue: 'Hi' }, 'Icon#9:2': { type: 'BOOLEAN', defaultValue: true } } })
+  file.page.appendChild(comp)
+  const $ = figuery({ root: file.page, atomic: true })
+  $('#' + comp.id).editProp('Label', { name: 'Title', default: 'Buy' }).removeProp('Icon')
+  const slot = $('#' + comp.id).addSlot('Content')
+  await $.settle()
+  const names = Object.keys(comp.defs).map((k) => k.replace(/#.*$/, ''))
+  ok(!$.error && names.includes('Title') && !names.includes('Icon') && Object.values(comp.defs).some((d) => d.defaultValue === 'Buy'), 'editProp and removeProp')
+  ok(comp.children.some((n) => n.type === 'SLOT' && n.name === 'Content') && (await slot.count()) === 1, 'addSlot: a named slot, selected')
+  $('slot', { name: 'Content' }).resetSlot()
+  await $.settle()
+  ok(comp.children.find((n) => n.type === 'SLOT').wasReset, 'resetSlot')
+  comp.remove()
+}
+
+// Pages, fonts, and file-wide renames of variables and styles, all undone by a rollback.
+{
+  const $ = figuery({ root: file.page, atomic: true })
+  $.createPage('Flows')
+  await $.settle()
+  ok(!$.error && figma.root.children.some((p) => p.type === 'PAGE' && p.name === 'Flows'), 'createPage')
+  await $.renamePage('Flows', 'User flows')
+  ok(figma.root.children.some((p) => p.name === 'User flows'), 'renamePage')
+  ok(/Inter: Regular, Medium, Bold, Italic/.test(await $.fonts('inter')), 'fonts, a family a line')
+  const renamed = await $.renameVariables('primary', 'brand')
+  ok(renamed === 1 && file.primary.name === 'color/brand', 'renameVariables: every match, how many')
+  ok((await $.renameStyles('Body', 'Copy')) === 1 && file.bold.name === 'Copy/16 Bold', 'renameStyles')
+  await $.rollback()
+  ok(file.primary.name === 'color/primary' && file.bold.name === 'Body/16 Bold' && !figma.root.children.some((p) => /flows/i.test(p.name)), 'a rollback puts names back and takes the page away')
+}
+
+// Hard-to-read text is lint even without the system checks (Popover's check runs them off).
+{
+  const { lintNodes } = await import(pathToFileURL(outfile).href)
+  const card = new file.Node('FRAME', { name: 'Card', fills: [{ type: 'SOLID', color: { r: 1, g: 1, b: 1 } }] })
+  const faint = new file.Text({ name: 'Faint', characters: 'Hard to read', fills: [{ type: 'SOLID', color: { r: 0.9, g: 0.9, b: 0.9 } }], fontSize: 14 })
+  card.appendChild(faint)
+  screen.appendChild(card)
+  ok(lintNodes([card], { system: false }).some((line) => line.includes('hard to read')), 'contrast in lint with system checks off')
+  card.remove()
+}
+

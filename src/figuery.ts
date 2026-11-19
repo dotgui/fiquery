@@ -180,6 +180,26 @@ function sizingText(node: any): string {
 }
 
 /** One layer as one line: #id kind "name" W×H @x,y [layout] sizing fill stroke radius text style component props. */
+/** The box around layers, in their parent's coordinates. */
+function boxOf(nodes: any[]): { x: number; y: number; width: number; height: number } {
+  const left = Math.min(...nodes.map((n) => n.x))
+  const top = Math.min(...nodes.map((n) => n.y))
+  const right = Math.max(...nodes.map((n) => n.x + n.width))
+  const bottom = Math.max(...nodes.map((n) => n.y + n.height))
+  return { x: left, y: top, width: right - left, height: bottom - top }
+}
+
+/** Placed by its parent's auto layout (x and y are the layout's to set). */
+function inAutoLayout(n: any): boolean {
+  return Boolean(n.parent && n.parent.layoutMode && n.parent.layoutMode !== 'NONE' && n.layoutPositioning !== 'ABSOLUTE')
+}
+
+/** A layer that is a slot or holds one, however deep. */
+function hasSlot(node: any): boolean {
+  if (node.type === 'SLOT') return true
+  return Array.isArray(node.children) && node.children.some(hasSlot)
+}
+
 export async function describe(node: any): Promise<string> {
   const parts = [`#${node.id}`, KINDS[node.type] || node.type.toLowerCase(), `"${node.name}"`]
   if ('width' in node) parts.push(`${Math.round(node.width)}×${Math.round(node.height)}`)
@@ -359,7 +379,6 @@ function contrast(n: any): number | null {
 function systemLint(n: any, use: { colours: boolean; textStyles: boolean }): string[] {
   const out: string[] = []
   if (n.visible === false || n.type === 'INSTANCE' || inInstance(n)) {
-    if (n.type === 'INSTANCE' && n.visible !== false && TAPPABLE.test(n.name) && (n.width < 24 || n.height < 24)) out.push(`#${n.id} "${n.name}" is ${Math.round(n.width)}×${Math.round(n.height)}, small to tap (24×24 at least)`)
     return out
   }
   if (use.colours) {
@@ -370,9 +389,6 @@ function systemLint(n: any, use: { colours: boolean; textStyles: boolean }): str
   }
   if (n.type === 'TEXT') {
     if (use.textStyles && n.textStyleId === '') out.push(`#${n.id} "${n.name}" has no text style`)
-    const ratio = contrast(n)
-    const large = typeof n.fontSize === 'number' && (n.fontSize >= 24 || (n.fontSize >= 18.66 && n.fontName && n.fontName !== figma.mixed && /bold|black|heavy|semi/i.test(n.fontName.style)))
-    if (ratio !== null && ratio < (large ? 3 : 4.5)) out.push(`#${n.id} "${n.name}" is hard to read: contrast ${ratio.toFixed(1)}:1 with what's behind it (${large ? 3 : 4.5}:1 at least)`)
   }
   if ((n.type === 'FRAME' || n.type === 'GROUP') && DEFAULT_NAME.test(n.name)) out.push(`#${n.id} "${n.name}" has Figma's default name: name it for what it is`)
   if (n.type === 'FRAME' && n.detachedInfo) out.push(`#${n.id} "${n.name}" is a detached component: use an instance`)
@@ -381,10 +397,10 @@ function systemLint(n: any, use: { colours: boolean; textStyles: boolean }): str
 
 /**
  * What looks wrong in layers and inside them, one line each (at most 20).
- * Layout first (sizes, empty or clipped text, parts cut off, fill inside hug), then,
- * unless `system: false`, what's off the file's system: loose colours and text without
- * a style (where the screen uses them elsewhere), default names, detached components,
- * low contrast and small tap targets (at most 8 of these).
+ * Layout and reading first (sizes, empty or clipped text, parts cut off, fill inside
+ * hug, low contrast, small tap targets), then, unless `system: false`, what's off the
+ * file's system: loose colours and text without a style (where the screen uses them
+ * elsewhere), default names, detached components (at most 8 of these).
  */
 export function lintNodes(nodes: any[], options: { system?: boolean } = {}): string[] {
   const out: string[] = []
@@ -415,6 +431,13 @@ function lintOne(n: any, out: string[]): void {
   if (n.type === 'TEXT' && !n.characters.trim()) out.push(`#${n.id} "${n.name}" has no text`)
   if (n.type === 'TEXT' && n.textAutoResize === 'NONE' && n.textTruncation !== 'ENDING' && typeof n.fontSize === 'number' && n.characters.length * n.fontSize * 0.5 > n.width * Math.max(1, Math.floor(n.height / (n.fontSize * 1.2)))) out.push(`#${n.id} "${n.name}" may be clipped (fixed box, more text than fits)`)
   if (parentClips(n)) out.push(`#${n.id} "${n.name}" sticks out of a clipping parent`)
+  // Hard to read or to tap: how the screen works, whatever its system (WCAG 2.2: 4.5:1, 3:1 large; 24×24 targets).
+  if (n.type === 'TEXT' && n.visible !== false && !inInstance(n)) {
+    const ratio = contrast(n)
+    const large = typeof n.fontSize === 'number' && (n.fontSize >= 24 || (n.fontSize >= 18.66 && n.fontName && n.fontName !== figma.mixed && /bold|black|heavy|semi/i.test(n.fontName.style)))
+    if (ratio !== null && ratio < (large ? 3 : 4.5)) out.push(`#${n.id} "${n.name}" is hard to read: contrast ${ratio.toFixed(1)}:1 with what's behind it (${large ? 3 : 4.5}:1 at least)`)
+  }
+  if (n.type === 'INSTANCE' && n.visible !== false && TAPPABLE.test(n.name) && (n.width < 24 || n.height < 24)) out.push(`#${n.id} "${n.name}" is ${Math.round(n.width)}×${Math.round(n.height)}, small to tap (24×24 at least)`)
   const parent = n.parent
   if (parent && 'layoutMode' in parent && parent.layoutMode !== 'NONE' && 'layoutSizingHorizontal' in n) {
     const horizontal = parent.layoutMode === 'HORIZONTAL'
@@ -439,7 +462,7 @@ export const KIND_TYPES: Record<string, string[] | null> = {
   any: null, frame: ['FRAME'], group: ['GROUP'], section: ['SECTION'], text: ['TEXT'],
   instance: ['INSTANCE'], component: ['COMPONENT'], componentSet: ['COMPONENT_SET'],
   rectangle: ['RECTANGLE'], ellipse: ['ELLIPSE'], line: ['LINE'], vector: ['VECTOR'], polygon: ['POLYGON'], star: ['STAR'],
-  boolean: ['BOOLEAN_OPERATION'], slice: ['SLICE'], image: null, page: ['PAGE'],
+  boolean: ['BOOLEAN_OPERATION'], slice: ['SLICE'], image: null, page: ['PAGE'], slot: ['SLOT'],
 }
 
 /** Figma's node type → its kind (and how outlines name it). */
@@ -756,16 +779,23 @@ export async function componentFor(spec: unknown, variant?: Record<string, strin
     try { found = await figma.getNodeByIdAsync(s.replace(/^#/, '')) } catch (error) { found = null }
   }
   if (!found) {
-    if (!allComponents) {
-      await figma.loadAllPagesAsync()
-      allComponents = figma.root.findAllWithCriteria({ types: ['COMPONENT_SET', 'COMPONENT'] })
-    }
-    const all = allComponents!.filter((node: any) => !node.removed)
     const top = (node: any) => !(node.type === 'COMPONENT' && node.parent && node.parent.type === 'COMPONENT_SET')
-    found = all.find((node: any) => { try { return node.key === s } catch (error) { return false } })
-      || all.find((node: any) => node.name === s && top(node))
-      || all.find((node: any) => node.name.toLowerCase() === s.toLowerCase() && top(node))
-      || all.find((node: any) => slug(node.name) === slug(s) && top(node))
+    const lookUp = () => {
+      const all = allComponents!.filter((node: any) => !node.removed)
+      return all.find((node: any) => { try { return node.key === s } catch (error) { return false } })
+        || all.find((node: any) => node.name === s && top(node))
+        || all.find((node: any) => node.name.toLowerCase() === s.toLowerCase() && top(node))
+        || all.find((node: any) => slug(node.name) === slug(s) && top(node))
+    }
+    const known = Boolean(allComponents)
+    if (!allComponents) await figma.loadAllPagesAsync()
+    allComponents ??= figma.root.findAllWithCriteria({ types: ['COMPONENT_SET', 'COMPONENT'] })
+    found = lookUp()
+    // A component made since the list was read (this script's toComponent, say): read it again, once.
+    if (!found && known) {
+      allComponents = figma.root.findAllWithCriteria({ types: ['COMPONENT_SET', 'COMPONENT'] })
+      found = lookUp()
+    }
   }
   if (!found && /^[0-9a-f]{20,}$/i.test(s)) {
     try { found = await figma.importComponentByKeyAsync(s) } catch (error) {
@@ -829,10 +859,27 @@ export async function variableFor(spec: unknown): Promise<any> {
 }
 
 /** A style by name: text, paint, effect or grid. */
+/**
+ * Library styles the host knows by name (a team library's, which Figma can't list to a
+ * plugin): name → key, imported when a script names one (setStyleKeys).
+ */
+let styleKeys: Record<string, string> = {}
+export function setStyleKeys(keys: Record<string, string> | null | undefined): void {
+  styleKeys = keys || {}
+}
+
 export async function styleFor(name: string, type: 'TEXT' | 'PAINT' | 'EFFECT' | 'GRID'): Promise<any> {
   const list = type === 'TEXT' ? await figma.getLocalTextStylesAsync() : type === 'PAINT' ? await figma.getLocalPaintStylesAsync() : type === 'EFFECT' ? await figma.getLocalEffectStylesAsync() : await figma.getLocalGridStylesAsync()
   const found = list.find((s: any) => s.name === name || s.key === name) || list.find((s: any) => slug(s.name) === slug(name))
   if (found) return found
+  // A library's style: by the key the host gave for its name, or a key itself.
+  const key = styleKeys[name] || Object.entries(styleKeys).find(([known]) => slug(known) === slug(name))?.[1] || (/^[0-9a-f]{30,}$/i.test(name) ? name : '')
+  if (key) {
+    try {
+      const imported = await figma.importStyleByKeyAsync(key)
+      if (imported && imported.type === type) return imported
+    } catch (error) { /* not published, or not reachable */ }
+  }
   return fail(`no ${type.toLowerCase()} style "${name}"`, `Some there are: ${list.slice(0, 10).map((s: any) => s.name).join(', ') || '(none)'}.`)
 }
 
@@ -846,12 +893,55 @@ async function loadFont(font: any): Promise<void> {
   loadedFonts.add(key)
 }
 
-/** Every font a text layer (or the text inside a layer) uses, loaded. */
+// A font Figma can't load (not installed, not one of Figma's own) would stop
+// every change to its text. Its text is set in Inter at the same weight
+// instead, and the run's report says so once per font.
+const INTER_STYLES: Record<number, string> = { 100: 'Thin', 200: 'Extra Light', 300: 'Light', 400: 'Regular', 500: 'Medium', 600: 'Semi Bold', 700: 'Bold', 800: 'Extra Bold', 900: 'Black' }
+const unloadable = new Set<string>()
+const fontNotes: string[] = []
+
+/** The font if Figma can load it, else Inter at its weight (loaded), noted for the report. */
+async function fontOrFallback(font: any): Promise<any> {
+  const key = `${font.family}/${font.style}`
+  if (!unloadable.has(key)) {
+    try {
+      await loadFont(font)
+      return font
+    } catch (error) {
+      unloadable.add(key)
+      fontNotes.push(`Figma can't load the font "${font.family} ${font.style}" (not installed on this computer?): its text was set in Inter instead. Install the font to keep the design's type.`)
+    }
+  }
+  const italic = /italic/i.test(font.style)
+  const base = INTER_STYLES[Math.round(styleWeight(font.style) / 100) * 100] || 'Regular'
+  const fallback = { family: 'Inter', style: italic ? (base === 'Regular' ? 'Italic' : `${base} Italic`) : base }
+  try {
+    await loadFont(fallback)
+    return fallback
+  } catch (error) {
+    await loadFont({ family: 'Inter', style: 'Regular' })
+    return { family: 'Inter', style: 'Regular' }
+  }
+}
+
+/** What fonts were swapped since the last call, for a run's report. */
+export function takeFontNotes(): string[] {
+  return fontNotes.splice(0)
+}
+
+/** Every font a text layer (or the text inside a layer) uses, loaded; one Figma can't load is swapped for Inter. */
 export async function loadFontsIn(node: any): Promise<void> {
   const texts = node.type === 'TEXT' ? [node] : 'findAll' in node ? node.findAll((n: any) => n.type === 'TEXT') : []
   for (const t of texts) {
-    if (t.fontName !== figma.mixed) await loadFont(t.fontName)
-    else for (const font of t.getRangeAllFontNames(0, t.characters.length)) await loadFont(font)
+    if (t.fontName !== figma.mixed) {
+      const font = await fontOrFallback(t.fontName)
+      if (font !== t.fontName) t.fontName = font
+      continue
+    }
+    for (const segment of t.getStyledTextSegments(['fontName'])) {
+      const font = await fontOrFallback(segment.fontName)
+      if (font !== segment.fontName) t.setRangeFontName(segment.start, segment.end, font)
+    }
   }
 }
 
@@ -1220,19 +1310,27 @@ export class Figuery {
   outline(depth = 8, options: { max?: number; offset?: number } = {}): Promise<string> {
     return this._read(async (nodes) => {
       const lines: string[] = []
+      // A placed component's own words that no text property drives ("Label", "$0" in a list row):
+      // one line each under it, with the id a script sets them by. The rest of its insides are its component's.
+      const words = async (node: any, d: number) => {
+        if (d >= depth || typeof node.findAll !== 'function') return
+        const texts = node.findAll((n: any) => n.type === 'TEXT' && n.visible !== false && !(n.componentPropertyReferences && n.componentPropertyReferences.characters)).slice(0, 8)
+        for (const text of texts) lines.push(`${'  '.repeat(d + 1)}${await describe(text)}`)
+      }
       const walk = async (node: any, d: number) => {
         lines.push(`${'  '.repeat(d)}${await describe(node)}`)
         if (d >= depth || !('children' in node)) return
+        if (node.type === 'INSTANCE' && !hasSlot(node)) return words(node, d)
         // An instance's insides are its component's (its props say what's set), but for its
         // slots: what's in a slot is the designer's own, a screen's content in a shell.
         // A shell's own visible parts (its header, its bars) show too: an instance as one line (its props
         // are what's set), a frame with its insides (its words and icons are overrides); hidden ones don't.
-        const shell = node.type === 'INSTANCE' && node.children.some((child: any) => child.type === 'SLOT')
+        // A slot may sit deep inside the shell (its body, a scroll frame): the layers on the way to it show too.
+        const shell = node.type === 'INSTANCE' && hasSlot(node)
         for (const child of node.children) {
-          if (node.type !== 'INSTANCE' || child.type === 'SLOT') await walk(child, d + 1)
+          if (node.type !== 'INSTANCE' || child.type === 'SLOT' || (shell && hasSlot(child))) await walk(child, d + 1)
           else if (shell && child.visible !== false) {
-            if (child.type === 'INSTANCE') lines.push(`${'  '.repeat(d + 1)}${await describe(child)}`)
-            else await walk(child, d + 1)
+            await walk(child, d + 1)
           }
         }
       }
@@ -1574,6 +1672,176 @@ export class Figuery {
   }
   componentize(name?: string, options: { description?: string } = {}): Figuery { return this.toComponent(name, options) }
   /**
+   * Instances made plain frames, for when the component itself can't do what the
+   * screen needs (its layout is fixed, it can't stretch). Selects the frames, so a
+   * chain goes on into them: .detach().find('text', { name: 'Amount' }).set(…). Their
+   * layers' ids are new: reach them through the chain, not by the old ids.
+   */
+  detach(): Figuery {
+    const s = this._scope
+    return this.pushStack((nodes) => nodes.map((node) => {
+      if (node.type !== 'INSTANCE') return node
+      // A rollback brings the instance back: a hidden copy waits beside it until commit.
+      const backup = s.atomic ? node.clone() : null
+      if (backup) {
+        // Beside the instance, where a rollback shows it again (Figma puts a clone on the page).
+        backup.visible = false
+        if (node.parent) node.parent.insertChild(node.parent.children.indexOf(node) + 1, backup)
+      }
+      let frame: any
+      try {
+        frame = node.detachInstance()
+      } catch (error) {
+        if (backup) backup.remove()
+        fail(`#${node.id} can't be detached`, 'Only an instance the screen owns can be: not one inside another component (detach that one first).')
+      }
+      if (backup) {
+        s.removed.push(backup)
+        s.undo.push(() => { try { backup.visible = true; s.removed.splice(s.removed.indexOf(backup), 1) } catch (error) { /* gone */ } })
+      }
+      s.make(frame)
+      s.note(`detach #${node.id} → #${frame.id}`)
+      return frame
+    }), 'detach')
+  }
+
+  // ── Arranging: what designers do with the align and distribute buttons ──
+
+  /** Lines the layers up on one edge or centre of the box around them all: 'left' | 'center' | 'right' | 'top' | 'middle' | 'bottom'. */
+  align(edge: 'left' | 'center' | 'right' | 'top' | 'middle' | 'bottom'): Figuery {
+    const s = this._scope
+    return this.pushStack((nodes) => {
+      const free = nodes.filter((n) => !inAutoLayout(n))
+      if (!free.length) return nodes
+      const box = boxOf(free)
+      for (const n of free) {
+        if (edge === 'left') s.set(n, 'x', box.x)
+        else if (edge === 'right') s.set(n, 'x', box.x + box.width - n.width)
+        else if (edge === 'center') s.set(n, 'x', box.x + (box.width - n.width) / 2)
+        else if (edge === 'top') s.set(n, 'y', box.y)
+        else if (edge === 'bottom') s.set(n, 'y', box.y + box.height - n.height)
+        else if (edge === 'middle') s.set(n, 'y', box.y + (box.height - n.height) / 2)
+        else fail(`no edge "${edge}"`, 'Edges: left, center, right, top, middle, bottom.')
+      }
+      return nodes
+    }, 'align')
+  }
+  /** Spaces the layers out in a row or column: evenly between the first and last, or `gap` apart from the first. */
+  distribute(axis: 'horizontal' | 'vertical' = 'horizontal', gap?: number): Figuery {
+    const s = this._scope
+    return this.pushStack((nodes) => {
+      const free = nodes.filter((n) => !inAutoLayout(n))
+      const along = axis === 'vertical' ? 'y' : 'x'
+      const size = axis === 'vertical' ? 'height' : 'width'
+      const sorted = [...free].sort((a, b) => a[along] - b[along])
+      if (sorted.length < 2) return nodes
+      const total = sorted.reduce((sum, n) => sum + n[size], 0)
+      const first = sorted[0]
+      const last = sorted[sorted.length - 1]
+      const space = gap ?? (last[along] + last[size] - first[along] - total) / (sorted.length - 1)
+      let at = first[along]
+      for (const n of sorted) {
+        if (n !== first) s.set(n, along, at)
+        at += n[size] + space
+      }
+      return nodes
+    }, 'distribute')
+  }
+  /** Puts each layer next to another: 'below' | 'above' | 'right' | 'left' of `target`, `gap` apart, lined up with it. */
+  place(where: 'below' | 'above' | 'right' | 'left', target: Content, gap = 24): Figuery {
+    const s = this._scope
+    return this.pushStack(async (nodes) => {
+      const [anchor] = await resolveInput(s, target)
+      if (!anchor) fail('nothing to place it next to', "Give a layer: .place('below', '#12:40').")
+      const a = anchor.absoluteBoundingBox || { x: anchor.x, y: anchor.y, width: anchor.width, height: anchor.height }
+      for (const n of nodes) {
+        if (inAutoLayout(n)) continue
+        // Where the parent is on the canvas, so the place is right whoever the parent is.
+        const origin = n.parent && n.parent.type !== 'PAGE' && n.parent.absoluteBoundingBox ? n.parent.absoluteBoundingBox : { x: 0, y: 0 }
+        const x = where === 'right' ? a.x + a.width + gap : where === 'left' ? a.x - n.width - gap : a.x
+        const y = where === 'below' ? a.y + a.height + gap : where === 'above' ? a.y - n.height - gap : a.y
+        s.set(n, 'x', x - origin.x)
+        s.set(n, 'y', y - origin.y)
+      }
+      return nodes
+    }, 'place')
+  }
+  /** Shrinks (or grows) a frame to its content: an auto layout one hugs it, any other is cut to the box around its children. */
+  fit(): Figuery {
+    const s = this._scope
+    return this._apply('fit', (node) => {
+      if (!('children' in node) || !node.children.length) return
+      if (node.layoutMode && node.layoutMode !== 'NONE') {
+        s.set(node, 'layoutSizingHorizontal', 'HUG')
+        s.set(node, 'layoutSizingVertical', 'HUG')
+        return
+      }
+      const box = boxOf(node.children.filter((c: any) => c.visible !== false))
+      for (const child of node.children) {
+        s.set(child, 'x', child.x - box.x)
+        s.set(child, 'y', child.y - box.y)
+      }
+      const [w, h] = [node.width, node.height]
+      node.resizeWithoutConstraints(Math.max(1, box.width), Math.max(1, box.height))
+      s.did(node, () => node.resizeWithoutConstraints(w, h))
+      s.set(node, 'x', node.x + box.x)
+      s.set(node, 'y', node.y + box.y)
+    })
+  }
+
+  // ── A component's properties and slots ──
+
+  /** Renames a property, or changes its default: .editProp('Label', { name: 'Title', default: 'Buy' }). */
+  editProp(name: string, change: { name?: string; default?: string | boolean }): Figuery {
+    const s = this._scope
+    return this._apply('editProp', (node) => {
+      const owner = node.type === 'COMPONENT' && node.parent && node.parent.type === 'COMPONENT_SET' ? node.parent : node
+      const defs = owner.componentPropertyDefinitions || {}
+      const key = Object.keys(defs).find((k) => readable(k) === name || slug(readable(k)) === slug(name))
+      if (!key) fail(`"${owner.name}" has no property "${name}"`, `Its properties: ${Object.keys(defs).map(readable).join(', ') || '(none)'}.`)
+      const before = { name: readable(key!), ...(defs[key!].type !== 'VARIANT' && defs[key!].type !== 'SLOT' ? { defaultValue: defs[key!].defaultValue } : {}) }
+      const now = owner.editComponentProperty(key!, { ...(change.name ? { name: change.name } : {}), ...(change.default !== undefined ? { defaultValue: change.default } : {}) })
+      s.did(owner, () => { try { owner.editComponentProperty(now, before) } catch (error) { /* gone */ } })
+      s.note(`editProp "${name}" on #${owner.id}`)
+    })
+  }
+  /** Removes a property from a component or set (the layers it drove keep their look). */
+  removeProp(name: string): Figuery {
+    const s = this._scope
+    return this._apply('removeProp', (node) => {
+      const owner = node.type === 'COMPONENT' && node.parent && node.parent.type === 'COMPONENT_SET' ? node.parent : node
+      const defs = owner.componentPropertyDefinitions || {}
+      const key = Object.keys(defs).find((k) => readable(k) === name || slug(readable(k)) === slug(name))
+      if (!key) fail(`"${owner.name}" has no property "${name}"`, `Its properties: ${Object.keys(defs).map(readable).join(', ') || '(none)'}.`)
+      if (defs[key!].type === 'VARIANT') fail(`"${name}" is a variant axis`, 'Variants are removed by removing the variant components themselves.')
+      const was = defs[key!]
+      owner.deleteComponentProperty(key!)
+      // Back as a property (what it drove has to be linked again by hand).
+      s.did(owner, () => { try { owner.addComponentProperty(readable(key!), was.type, was.defaultValue) } catch (error) { /* gone */ } })
+      s.note(`removeProp "${name}" on #${owner.id}`)
+    })
+  }
+  /** A slot in a component (where an instance's own content goes), named, `gap`/auto layout as a column: selects the slot. */
+  addSlot(name = 'Content'): Figuery {
+    const s = this._scope
+    return this.pushStack((nodes) => nodes.map((node) => {
+      if (node.type !== 'COMPONENT') fail(`#${node.id} isn't a component`, "A slot goes in a component: $('component', { name: 'Card' }).addSlot('Content').")
+      const slot = node.createSlot()
+      slot.name = name
+      s.make(slot)
+      s.note(`addSlot "${name}" in #${node.id}`)
+      return slot
+    }), 'addSlot')
+  }
+  /** Puts a slot back to its component's own content (on an instance's slot). */
+  resetSlot(): Figuery {
+    return this._apply('resetSlot', (node) => {
+      if (node.type !== 'SLOT') fail(`#${node.id} isn't a slot`, "Find it first: screen.find('slot', { name: 'Content' }).resetSlot().")
+      node.resetSlot()
+      this._scope.changed.add(node)
+    })
+  }
+  /**
    * variants({ 'State=Default': null, 'State=Disabled': v => v.find('instance[component=Button]').variant({ State: 'Disabled' }) })
    * on a component: one copy per variant, each changed by its function, combined into a set laid out in a grid.
    */
@@ -1709,9 +1977,10 @@ export class Figuery {
   /** Copies in the same parent, just after each layer (Figma's clone). */
   clone(): Figuery {
     return this.pushStack((nodes) => nodes.map((node) => {
+      // Figma puts a clone on the page: it goes right after its original, in the same parent.
       const copy = node.clone()
       pairCopy(node, copy)
-      if (copy.parent && node.parent === copy.parent) copy.parent.insertChild(copy.parent.children.indexOf(node) + 1, copy)
+      if (node.parent) node.parent.insertChild(node.parent.children.indexOf(node) + 1, copy)
       return this._scope.make(copy)
     }), 'clone')
   }
@@ -2008,7 +2277,11 @@ export class Figuery {
   }
   /** devStatus('ready' | 'completed' | null) on top-level frames, sections and components. */
   devStatus(status: 'ready' | 'completed' | null): Figuery {
-    return this._apply('devStatus', (node) => this._scope.set(node, 'devStatus', status ? { type: status === 'ready' ? 'READY_FOR_DEV' : 'COMPLETED' } : null))
+    return this._apply('devStatus', (node) => {
+      // Figma marks only what sits on a page or in a section: a screen, not a layer inside one.
+      if (!node.parent || (node.parent.type !== 'PAGE' && node.parent.type !== 'SECTION')) fail(`#${node.id} is inside another layer`, 'Mark the screen (a frame on the page or in a section) ready for dev, not a layer in it.')
+      this._scope.set(node, 'devStatus', status ? { type: status === 'ready' ? 'READY_FOR_DEV' : 'COMPLETED' } : null)
+    })
   }
 }
 
@@ -2031,8 +2304,7 @@ export class TextRange {
           const now = node.getRangeFontName(this.start, end)
           const family = key === 'font-family' ? String(v) : now === figma.mixed ? node.getRangeFontName(this.start, this.start + 1).family : now.family
           const style = key === 'font-family' ? (now === figma.mixed ? 'Regular' : now.style) : await fontStyleFor(family, key === 'font-style' ? 400 : v as any, key === 'font-style' && v === 'italic')
-          await loadFont({ family, style })
-          node.setRangeFontName(this.start, end, { family, style })
+          node.setRangeFontName(this.start, end, await fontOrFallback({ family, style }))
         } else if (key === 'text-decoration') node.setRangeTextDecoration(this.start, end, String(v).toUpperCase() === 'LINE-THROUGH' ? 'STRIKETHROUGH' : String(v).toUpperCase())
         else if (key === 'text-case') node.setRangeTextCase(this.start, end, textCase(v))
         else if (key === 'letter-spacing') node.setRangeLetterSpacing(this.start, end, spacing(v))
@@ -2267,7 +2539,13 @@ async function applyStyle(s: Scope, node: any, type: 'TEXT' | 'PAINT' | 'STROKE'
   if (type === 'TEXT') {
     if (node.type !== 'TEXT') fail(`#${node.id} isn't text`, 'textStyle() is for text layers: .find("text").textStyle(…).')
     await loadFontsIn(node)
-    await loadFont(style.fontName)
+    try {
+      await loadFont(style.fontName)
+    } catch (error) {
+      // Figma can't apply a text style whose font it can't load: the text keeps its own look.
+      s.warnings.push(`text style "${name}" not applied: its font "${style.fontName.family} ${style.fontName.style}" can't be loaded in Figma here`)
+      return
+    }
   }
   const old = node[field]
   await node[setter](style.id)
@@ -2531,9 +2809,8 @@ async function setCss(s: Scope, node: any, values: Record<string, unknown>): Pro
       const now = node.fontName === figma.mixed ? node.getRangeFontName(0, 1) : node.fontName
       const fam = family !== undefined ? String(family) : now.family
       const italic = fontStyle === 'italic' || (fontStyle === undefined && /italic/i.test(now.style))
-      const style = weight !== undefined ? await fontStyleFor(fam, weight as any, italic) : family !== undefined ? await fontStyleFor(fam, styleWeight(now.style), italic) : await fontStyleFor(fam, styleWeight(now.style), italic)
-      await loadFont({ family: fam, style })
-      s.set(node, 'fontName', { family: fam, style })
+      const style = await fontStyleFor(fam, weight !== undefined ? weight as any : styleWeight(now.style), italic)
+      s.set(node, 'fontName', await fontOrFallback({ family: fam, style }))
     }
   }
   const textKeys: Array<[string, string, (x: unknown) => unknown]> = [
@@ -2765,6 +3042,17 @@ export interface FigueryStatic {
   renameMode(collection: string, mode: string, newName: string): Promise<any>
   removeMode(collection: string, mode: string): Promise<void>
   renameStyle(name: string, newName: string): Promise<any>
+  /** Every variable whose name has `find` gets it replaced ('blue' → 'green'), in one collection when given. Resolves with how many. */
+  renameVariables(find: string | RegExp, replace: string, collection?: string): Promise<number>
+  /** Every local style whose name has `find` gets it replaced. Resolves with how many. */
+  renameStyles(find: string | RegExp, replace: string): Promise<number>
+  /** A new page, selected. */
+  createPage(name: string): Figuery
+  renamePage(name: string, newName: string): Promise<any>
+  /** Removes a page (not the one you're on). */
+  removePage(name: string): Promise<any>
+  /** The fonts Figma can use here, a family a line with its styles; filtered by name. */
+  fonts(filter?: string): Promise<string>
   removeStyle(name: string): Promise<void>
   /** Runs fn, then makes it one step in Figma's undo. */
   transaction<T>(fn: () => T | Promise<T>): Promise<T>
@@ -2971,6 +3259,67 @@ export function figuery(options: FigueryOptions = {}): FigueryStatic {
     removeLater(() => collection.removeMode(mode.modeId))
     s.note(`variable mode ${collection.name}/${mode.name} removed`)
   })
+  // Pages: made, renamed and removed (a removal waits for commit, so a failed script keeps the page).
+  $.createPage = (name: string) => new Figuery(s, s.enqueue(async () => {
+    const page = figma.createPage()
+    page.name = name
+    undoable(() => { try { page.remove() } catch (error) { /* gone */ } })
+    s.note(`page "${name}" made`)
+    return [page]
+  }), null)
+  $.renamePage = (name: string, newName: string) => s.enqueue(async () => {
+    const page = figma.root.children.find((p: any) => p.name === name || slug(p.name) === slug(name)) || fail(`no page "${name}"`, `Pages: ${figma.root.children.map((p: any) => p.name).join(', ')}.`)
+    change(page, 'name', newName)
+    s.note(`page "${name}" → "${newName}"`)
+  })
+  $.removePage = (name: string) => s.enqueue(async () => {
+    const page = figma.root.children.find((p: any) => p.name === name || slug(p.name) === slug(name)) || fail(`no page "${name}"`, `Pages: ${figma.root.children.map((p: any) => p.name).join(', ')}.`)
+    if (page === figma.currentPage) fail(`"${page.name}" is the page you're on`, 'Go to another page first: $.page(name) reads one, Figma switches pages itself.')
+    removeLater(() => page.remove())
+    s.note(`page "${page.name}" removed`)
+  })
+  /** The fonts Figma can use here: each family once, with its styles (filter by name). */
+  $.fonts = (filter?: string) => s.enqueue(async () => {
+    const families = new Map<string, string[]>()
+    for (const font of await figma.listAvailableFontsAsync()) {
+      const { family, style } = font.fontName
+      if (filter && !family.toLowerCase().includes(filter.toLowerCase())) continue
+      families.set(family, [...(families.get(family) || []), style])
+    }
+    return [...families].slice(0, 200).map(([family, styles]) => `${family}: ${styles.join(', ')}`).join('\n') || '(no fonts)'
+  })
+  /** Every variable whose name has `find` gets it replaced ('blue' → 'green'); in one collection when given. How many. */
+  $.renameVariables = (find: string | RegExp, replace: string, collection?: string) => s.enqueue(async () => {
+    let count = 0
+    for (const c of await figma.variables.getLocalVariableCollectionsAsync()) {
+      if (collection && c.name !== collection && slug(c.name) !== slug(collection)) continue
+      for (const id of c.variableIds) {
+        const variable = await figma.variables.getVariableByIdAsync(id)
+        if (!variable) continue
+        const next = variable.name.replace(typeof find === 'string' ? new RegExp(find.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'g') : find, replace)
+        if (next === variable.name) continue
+        s.note(`variable "${variable.name}" → "${next}"`)
+        change(variable, 'name', next)
+        count++
+      }
+    }
+    if (!count) s.warnings.push(`no variable's name has "${find}"`)
+    return count
+  })
+  /** Every local style whose name has `find` gets it replaced. How many. */
+  $.renameStyles = (find: string | RegExp, replace: string) => s.enqueue(async () => {
+    let count = 0
+    const all = [...await figma.getLocalTextStylesAsync(), ...await figma.getLocalPaintStylesAsync(), ...await figma.getLocalEffectStylesAsync(), ...await figma.getLocalGridStylesAsync()]
+    for (const style of all) {
+      const next = style.name.replace(typeof find === 'string' ? new RegExp(find.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'g') : find, replace)
+      if (next === style.name) continue
+      s.note(`style "${style.name}" → "${next}"`)
+      change(style, 'name', next)
+      count++
+    }
+    if (!count) s.warnings.push(`no style's name has "${find}"`)
+    return count
+  })
   $.renameStyle = (name, newName) => s.enqueue(async () => {
     const style = await localStyle(name)
     change(style, 'name', newName)
@@ -3054,7 +3403,7 @@ export function figuery(options: FigueryOptions = {}): FigueryStatic {
     made: [...s.made].filter((n) => !n.removed).map((n) => n.id),
     changed: [...s.changed].filter((n) => !n.removed && !s.made.has(n)).map((n) => n.id),
     log: s.log.slice(),
-    warnings: s.warnings.slice(),
+    warnings: [...s.warnings, ...takeFontNotes()],
     error: s.error ? String(s.error.message || s.error) : null,
     hint: s.error && s.error.hint ? s.error.hint : null,
   })

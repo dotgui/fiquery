@@ -17,7 +17,13 @@ class Node {
   findAll(fn) { const out = []; const walk = (n) => { for (const c of n.children) { if (!fn || fn(c)) out.push(c); walk(c) } }; walk(this); return out }
   findOne(fn) { return this.findAll(fn)[0] || null }
   findAllWithCriteria({ types }) { return this.findAll((n) => types.includes(n.type)) }
-  clone() { const copy = cloneTree(this); this.parent?.appendChild(copy); return copy }
+  // As in Figma: a clone is put on the current page, whoever its original's parent is.
+  clone() { const copy = cloneTree(this); globalThis.figma.currentPage.appendChild(copy); return copy }
+  createSlot() { const slot = new Node('SLOT', { name: 'Slot' }); this.appendChild(slot); return slot }
+  resetSlot() { this.wasReset = true }
+  resizeWithoutConstraints(w, h) { this.width = w; this.height = h }
+  editComponentProperty(key, change) { const def = this.defs[key]; delete this.defs[key]; const next = `${change.name ?? key.replace(/#.*$/, '')}#${key.split('#')[1] ?? '0:0'}`; this.defs[next] = { ...def, ...(change.defaultValue !== undefined ? { defaultValue: change.defaultValue } : {}) }; return next }
+  detachInstance() { if (this.type !== 'INSTANCE') throw new Error('not an instance'); this.type = 'FRAME'; this.detachedInfo = { type: 'local', componentId: this.main?.id }; return this }
   setBoundVariable(field, v) { (this.boundVariables ||= {})[field] = v ? { id: v.id } : undefined }
   setExplicitVariableModeForCollection(c, m) { (this.explicitVariableModes ||= {})[c.id] = m }
   clearExplicitVariableModeForCollection(c) { delete (this.explicitVariableModes || {})[c.id] }
@@ -82,7 +88,7 @@ for (const style of ['Primary', 'Secondary']) for (const state of ['Default', 'D
 set.defaultVariant = set.children[0]
 set.variantGroupProperties = { Style: { values: ['Primary', 'Secondary'] }, State: { values: ['Default', 'Disabled'] } }
 const toast = new Node('COMPONENT', { name: 'Toast', key: 'k-toast', defs: { 'Message#2:1': { type: 'TEXT', defaultValue: 'Saved' } }, width: 335, height: 48 })
-toast.appendChild(new Text({ name: 'Message', characters: 'Saved' }))
+toast.appendChild(new Text({ name: 'Message', characters: 'Saved', componentPropertyReferences: { characters: 'Message#2:1' } }))
 
 const page = new Node('PAGE', { name: 'Page 1' })
 const components = new Node('PAGE', { name: 'Components' })
@@ -126,6 +132,7 @@ globalThis.figma = {
   createPaintStyle: () => { const style = { type: 'PAINT', id: `S:p${made.paints.length + 1}`, name: '', paints: [], description: '', remove() { made.paints.splice(made.paints.indexOf(style), 1) } }; made.paints.push(style); return style },
   importComponentByKeyAsync: async () => { throw new Error('no') }, importComponentSetByKeyAsync: async () => { throw new Error('no') }, importStyleByKeyAsync: async () => { throw new Error('no') },
   createComponent: () => new Node('COMPONENT'),
+  createPage: () => { const p = new Node('PAGE'); root.appendChild(p); return p },
   // As in Figma, a new layer starts on the current page.
   createFrame: () => onPage(new Node('FRAME', { fills: [{ type: 'SOLID', color: { r: 1, g: 1, b: 1 } }] })), createText: () => onPage(new Text()), createRectangle: () => onPage(new Node('RECTANGLE')), createEllipse: () => onPage(new Node('ELLIPSE')), createLine: () => onPage(new Node('LINE')),
   createNodeFromSvg: () => new Node('FRAME'), createImage: () => ({ hash: 'h' }), createImageAsync: async () => ({ hash: 'h' }),
