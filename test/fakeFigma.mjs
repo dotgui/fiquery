@@ -63,10 +63,15 @@ class Text extends Node {
   setRangeFontSize() {} setRangeFills() {} setRangeTextDecoration() {}
 }
 function cloneTree(n) {
-  const copy = n.type === 'TEXT' ? new Text({ ...n, children: [], parent: null, data: { ...n.data } }) : new Node(n.type, { ...n, children: [], parent: null, data: { ...n.data } })
+  // Its own fields, children read on their own below (a lost layer's throw when read).
+  const own = Object.fromEntries(Object.keys(n).filter((key) => key !== 'children' && key !== 'parent').map((key) => [key, n[key]]))
+  const copy = n.type === 'TEXT' ? new Text({ ...own, children: [], parent: null, data: { ...n.data } }) : new Node(n.type, { ...own, children: [], parent: null, data: { ...n.data } })
   copy.id = `${nextId++}:2`
   if (n.props) copy.props = JSON.parse(JSON.stringify(n.props))
-  for (const c of n.children) copy.appendChild(cloneTree(c))
+  // A layer Figma has lost is left out of the copy (its children can't be read).
+  let kids = []
+  try { kids = n.children } catch (error) { kids = [] }
+  for (const c of kids) copy.appendChild(cloneTree(c))
   return copy
 }
 function instanceOf(main) {
@@ -118,6 +123,17 @@ const primary = { id: 'V:1', name: 'color/primary', key: 'vk', resolvedType: 'CO
 const bold = { id: 'S:bold', type: 'TEXT', name: 'Body/16 Bold', key: 'sk', fontName: { family: 'Inter', style: 'Bold' } }
 const theme = { id: 'C:1', name: 'Theme', modes: [{ name: 'Light', modeId: 'm1' }, { name: 'Dark', modeId: 'm2' }], variableIds: ['V:1'] }
 
+const byId = (id) => {
+  const walk = (n) => {
+    if (n.id === id) return n
+    let kids = []
+    try { kids = n.children } catch (error) { return null }
+    for (const child of kids) { const hit = walk(child); if (hit) return hit }
+    return null
+  }
+  return walk(root)
+}
+
 const made = { collections: [], variables: [], paints: [] }
 const onPage = (node) => { page.appendChild(node); return node }
 
@@ -125,8 +141,9 @@ globalThis.figma = {
   mixed: MIXED, root, currentPage: page,
   viewport: { scrollAndZoomIntoView() {}, center: { x: 0, y: 0 } },
   loadFontAsync: async () => {}, loadAllPagesAsync: async () => {},
-  getNodeByIdAsync: async (id) => (root.id === id ? root : root.findAll((n) => n.id === id)[0] || null),
-  getNodeById: (id) => (root.id === id ? root : root.findAll((n) => n.id === id)[0] || null),
+  // As in Figma, finding a layer by id doesn't read every layer's children (a lost one throws when read).
+  getNodeByIdAsync: async (id) => byId(id),
+  getNodeById: (id) => byId(id),
   getStyleByIdAsync: async (id) => (id === bold.id ? bold : null), getStyleById: (id) => (id === bold.id ? bold : null),
   getLocalTextStylesAsync: async () => [bold], getLocalPaintStylesAsync: async () => made.paints.slice(), getLocalEffectStylesAsync: async () => [], getLocalGridStylesAsync: async () => [],
   createPaintStyle: () => { const style = { type: 'PAINT', id: `S:p${made.paints.length + 1}`, name: '', paints: [], description: '', remove() { made.paints.splice(made.paints.indexOf(style), 1) } }; made.paints.push(style); return style },

@@ -490,3 +490,28 @@ const ok = (c, msg) => { if (!c) { console.log('FAIL:', msg); process.exitCode =
   card.remove()
 }
 
+
+// A layer Figma has lost (a stale instance sublayer: reading its children throws) doesn't stop a read or a copy.
+{
+  const { lintNodes } = await import(pathToFileURL(outfile).href)
+  const card = new file.Node('FRAME', { name: 'Card' })
+  const broken = new file.Node('FRAME', { name: 'Broken' })
+  const ok1 = new file.Text({ name: 'Total', characters: '$0' })
+  card.appendChild(broken)
+  card.appendChild(ok1)
+  Object.defineProperty(broken, 'children', { get() { throw new Error('in get_children: The node (instance sublayer or table cell) with id "I1;2" does not exist') }, configurable: true })
+  card.findAll = function () { throw new Error('in get_children: The node does not exist') }
+  screen.appendChild(card)
+  const $ = figuery({ root: screen, atomic: true })
+  const outline = await $('#' + card.id).outline(4)
+  ok(outline.includes('#' + ok1.id) && outline.includes('"Broken"'), 'outline: past a layer Figma lost, the rest read')
+  ok((await $('#' + card.id).find('text', { name: 'Total' }).count()) === 1, 'find: past a lost layer')
+  ok(Array.isArray(lintNodes([card], { system: false })), 'lint: past a lost layer')
+  $('#' + card.id).clone()
+  await $.settle()
+  ok(!$.error, 'clone: past a lost layer')
+  await $.rollback()
+  delete card.findAll
+  delete broken.children
+  card.remove()
+}
