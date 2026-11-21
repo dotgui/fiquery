@@ -26,6 +26,7 @@ ok(mcp.mcpServers.figuery.args[0] === '${CLAUDE_PLUGIN_ROOT}/server/figuery-mcp.
 ok(readFileSync(join(plugin, 'figma-plugin/ui.html'), 'utf8').includes('3055') && figmaManifest.networkAccess.devAllowedDomains.includes('ws://localhost:3055') && figmaManifest.main === 'code.js', 'Figma manifest: allowed to reach the server on localhost:3055')
 const skill = readFileSync(join(plugin, 'skills/figuery/SKILL.md'), 'utf8')
 ok(/^---\nname: figuery\ndescription: .+\n---/.test(skill) && readFileSync(join(plugin, 'skills/figuery/references/cheatsheet.md'), 'utf8').includes('$(kind, filters)'), 'skill: frontmatter, and the generated cheat sheet beside it')
+ok(skill.includes('references/rulebook.md') && readFileSync(join(plugin, 'skills/figuery/references/rulebook.md'), 'utf8').includes('## Hard rules'), 'skill: points at the generated rulebook beside it')
 
 // Claude Code's side: start the server.
 const client = new Client({ name: 'test', version: '0' })

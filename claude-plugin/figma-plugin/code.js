@@ -155,6 +155,20 @@
     const s = (v) => v === "FILL" ? "fill" : v === "HUG" ? "hug" : "fixed";
     return `${s(node.layoutSizingHorizontal)}/${s(node.layoutSizingVertical)}`;
   }
+  function boxOf(nodes) {
+    const left = Math.min(...nodes.map((n) => n.x));
+    const top = Math.min(...nodes.map((n) => n.y));
+    const right = Math.max(...nodes.map((n) => n.x + n.width));
+    const bottom = Math.max(...nodes.map((n) => n.y + n.height));
+    return { x: left, y: top, width: right - left, height: bottom - top };
+  }
+  function inAutoLayout(n) {
+    return Boolean(n.parent && n.parent.layoutMode && n.parent.layoutMode !== "NONE" && n.layoutPositioning !== "ABSOLUTE");
+  }
+  function hasSlot(node) {
+    if (node.type === "SLOT") return true;
+    return childrenOf(node).some(hasSlot);
+  }
   async function describe(node) {
     const parts = [`#${node.id}`, KINDS[node.type] || node.type.toLowerCase(), `"${node.name}"`];
     if ("width" in node) parts.push(`${Math.round(node.width)}\xD7${Math.round(node.height)}`);
@@ -213,26 +227,178 @@
     const b = parent.absoluteBoundingBox;
     return a.x < b.x - 1 || a.y < b.y - 1 || a.x + a.width > b.x + b.width + 1 || a.y + a.height > b.y + b.height + 1;
   }
-  function lintNodes(nodes) {
+  var DEFAULT_NAME = /^(Frame|Group|Rectangle|Ellipse|Vector|Line|Polygon|Star|Section|Auto layout) \d+$/;
+  var TAPPABLE = /button|toggle|switch|checkbox|radio|tab\b|chip|link|icon[ -]?btn/i;
+  async function fitAround(scope, node, owners) {
+    const hug = (n) => {
+      try {
+        if (n.layoutMode === "VERTICAL" && n.layoutSizingVertical === "FIXED") scope.set(n, "layoutSizingVertical", "HUG");
+      } catch (error) {
+      }
+    };
+    try {
+      let instance = null;
+      for (let n = node.parent; n && n.type !== "PAGE"; n = n.parent) if (n.type === "INSTANCE") {
+        instance = n;
+        break;
+      }
+      if (!instance) return;
+      for (let n = node.parent; n; n = n.parent) {
+        hug(n);
+        if (n === instance) break;
+      }
+    } catch (error) {
+      for (const owner of await owners()) {
+        try {
+          const frames = owner.findAllWithCriteria({ types: ["FRAME", "INSTANCE"] });
+          const chain = [];
+          let child = node;
+          for (let step = 0; step < 30; step++) {
+            const parent = frames.find((f) => {
+              try {
+                return f.children.some((c) => c.id === child.id);
+              } catch (e) {
+                return false;
+              }
+            });
+            if (!parent) break;
+            chain.push(parent);
+            child = parent;
+          }
+          const direct = (() => {
+            try {
+              return owner.children.some((c) => c.id === child.id);
+            } catch (e) {
+              return false;
+            }
+          })();
+          if (!chain.length && !direct) continue;
+          for (const n of [...chain, owner]) hug(n);
+          return;
+        } catch (e) {
+        }
+      }
+    }
+  }
+  function parentOf(node) {
+    let parent;
+    try {
+      parent = node.parent;
+      if (parent) void parent.type;
+    } catch (error) {
+      return fail("Figma can't reach this layer's parent here (a component inside another's slot)", "Find the group from the component instead, by its name: $('instance', { of: 'Flag' }).find('frame', { name: 'Frame 5' }).hide().");
+    }
+    return parent;
+  }
+  function inInstance(n) {
+    for (let p = n.parent; p; p = p.parent) if (p.type === "INSTANCE" || p.visible === false) return true;
+    return false;
+  }
+  function screenOf(n) {
+    let node = n;
+    while (node.parent && node.parent.type !== "PAGE" && node.parent.type !== "SECTION" && node.parent.type !== "DOCUMENT") node = node.parent;
+    return node;
+  }
+  function systemUse(screen) {
+    const bound = (paints) => Array.isArray(paints) && paints.some((p) => p.boundVariables && p.boundVariables.color);
+    const all = [screen, ...findAllIn(screen)].slice(0, 2e3);
+    return {
+      colours: all.some((n) => typeof n.fillStyleId === "string" && n.fillStyleId || bound(n.fills) || bound(n.strokes)),
+      textStyles: all.some((n) => n.type === "TEXT" && typeof n.textStyleId === "string" && n.textStyleId)
+    };
+  }
+  function looseColour(paints, styleId) {
+    if (!Array.isArray(paints) || typeof styleId === "string" && styleId) return "";
+    const loose = paints.find((p) => p.type === "SOLID" && p.visible !== false && !(p.boundVariables && p.boundVariables.color));
+    return loose ? hex(loose.color, loose.opacity) : "";
+  }
+  var luminance = (c) => {
+    const ch = (v) => v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4);
+    return 0.2126 * ch(c.r) + 0.7152 * ch(c.g) + 0.0722 * ch(c.b);
+  };
+  function backdrop(n) {
+    for (let p = n.parent; p && p.type !== "PAGE"; p = p.parent) {
+      const fills = Array.isArray(p.fills) ? p.fills.filter((f) => f.visible !== false) : [];
+      if (fills.some((f) => f.type !== "SOLID")) return null;
+      const solid2 = fills.reverse().find((f) => {
+        var _a;
+        return ((_a = f.opacity) != null ? _a : 1) >= 0.99;
+      });
+      if (solid2) return solid2.color;
+    }
+    return null;
+  }
+  function contrast(n) {
+    var _a;
+    if (!Array.isArray(n.fills) || n.fills.length !== 1 || n.fills[0].type !== "SOLID" || ((_a = n.fills[0].opacity) != null ? _a : 1) < 0.99 || n.opacity < 0.99) return null;
+    const back = backdrop(n);
+    if (!back) return null;
+    const [a, b] = [luminance(n.fills[0].color), luminance(back)];
+    return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+  }
+  function systemLint(n, use) {
     const out = [];
+    if (n.visible === false || n.type === "INSTANCE" || inInstance(n)) {
+      return out;
+    }
+    if (use.colours) {
+      const fill = looseColour(n.fills, n.fillStyleId);
+      if (fill && n.type !== "SECTION") out.push(`#${n.id} "${n.name}" fill ${fill} isn't one of the system's colours (a variable or style)`);
+      const stroke = looseColour(n.strokes, n.strokeStyleId);
+      if (stroke) out.push(`#${n.id} "${n.name}" stroke ${stroke} isn't one of the system's colours`);
+    }
+    if (n.type === "TEXT") {
+      if (use.textStyles && n.textStyleId === "") out.push(`#${n.id} "${n.name}" has no text style`);
+    }
+    if ((n.type === "FRAME" || n.type === "GROUP") && DEFAULT_NAME.test(n.name)) out.push(`#${n.id} "${n.name}" has Figma's default name: name it for what it is`);
+    if (n.type === "FRAME" && n.detachedInfo) out.push(`#${n.id} "${n.name}" is a detached component: use an instance`);
+    return out;
+  }
+  function lintNodes(nodes, options = {}) {
+    const out = [];
+    const system = [];
+    const uses = /* @__PURE__ */ new Map();
+    const useFor = (n) => {
+      const screen = screenOf(n);
+      if (!uses.has(screen)) uses.set(screen, systemUse(screen));
+      return uses.get(screen);
+    };
     for (const node of nodes) {
       if (!node || node.removed) continue;
-      const all = [node, ..."findAll" in node ? node.findAll(() => true) : []];
+      const all = [node, ...findAllIn(node)];
       for (const n of all.slice(0, 400)) {
-        if ("width" in n && n.visible !== false && (n.width < 1 || n.height < 1) && n.type !== "LINE") out.push(`#${n.id} "${n.name}" is ${Math.round(n.width)}\xD7${Math.round(n.height)}`);
-        if (n.type === "TEXT" && !n.characters.trim()) out.push(`#${n.id} "${n.name}" has no text`);
-        if (n.type === "TEXT" && n.textAutoResize === "NONE" && n.textTruncation !== "ENDING" && typeof n.fontSize === "number" && n.characters.length * n.fontSize * 0.5 > n.width * Math.max(1, Math.floor(n.height / (n.fontSize * 1.2)))) out.push(`#${n.id} "${n.name}" may be clipped (fixed box, more text than fits)`);
-        if (parentClips(n)) out.push(`#${n.id} "${n.name}" sticks out of a clipping parent`);
-        const parent = n.parent;
-        if (parent && "layoutMode" in parent && parent.layoutMode !== "NONE" && "layoutSizingHorizontal" in n) {
-          const horizontal = parent.layoutMode === "HORIZONTAL";
-          const parentHugsW = horizontal ? parent.primaryAxisSizingMode === "AUTO" : parent.counterAxisSizingMode === "AUTO";
-          if (n.layoutSizingHorizontal === "FILL" && parentHugsW && parent.layoutSizingHorizontal === "HUG") out.push(`#${n.id} "${n.name}" fills a parent that hugs it`);
+        if (options.system !== false && system.length < 8) {
+          try {
+            system.push(...systemLint(n, useFor(n)));
+          } catch (error) {
+          }
+        }
+        try {
+          lintOne(n, out);
+        } catch (error) {
         }
         if (out.length >= 20) return out;
       }
     }
-    return out;
+    return [...out, ...system.slice(0, Math.min(8, 20 - out.length))];
+  }
+  function lintOne(n, out) {
+    if ("width" in n && n.visible !== false && (n.width < 1 || n.height < 1) && n.type !== "LINE") out.push(`#${n.id} "${n.name}" is ${Math.round(n.width)}\xD7${Math.round(n.height)}`);
+    if (n.type === "TEXT" && !n.characters.trim()) out.push(`#${n.id} "${n.name}" has no text`);
+    if (n.type === "TEXT" && n.textAutoResize === "NONE" && n.textTruncation !== "ENDING" && typeof n.fontSize === "number" && n.characters.length * n.fontSize * 0.5 > n.width * Math.max(1, Math.floor(n.height / (n.fontSize * 1.2)))) out.push(`#${n.id} "${n.name}" may be clipped (fixed box, more text than fits)`);
+    if (parentClips(n)) out.push(`#${n.id} "${n.name}" sticks out of a clipping parent`);
+    if (n.type === "TEXT" && n.visible !== false && !inInstance(n)) {
+      const ratio = contrast(n);
+      const large = typeof n.fontSize === "number" && (n.fontSize >= 24 || n.fontSize >= 18.66 && n.fontName && n.fontName !== figma.mixed && /bold|black|heavy|semi/i.test(n.fontName.style));
+      if (ratio !== null && ratio < (large ? 3 : 4.5)) out.push(`#${n.id} "${n.name}" is hard to read: contrast ${ratio.toFixed(1)}:1 with what's behind it (${large ? 3 : 4.5}:1 at least)`);
+    }
+    if (n.type === "INSTANCE" && n.visible !== false && TAPPABLE.test(n.name) && (n.width < 24 || n.height < 24)) out.push(`#${n.id} "${n.name}" is ${Math.round(n.width)}\xD7${Math.round(n.height)}, small to tap (24\xD724 at least)`);
+    const parent = n.parent;
+    if (parent && "layoutMode" in parent && parent.layoutMode !== "NONE" && "layoutSizingHorizontal" in n) {
+      const horizontal = parent.layoutMode === "HORIZONTAL";
+      const parentHugsW = horizontal ? parent.primaryAxisSizingMode === "AUTO" : parent.counterAxisSizingMode === "AUTO";
+      if (n.layoutSizingHorizontal === "FILL" && parentHugsW && parent.layoutSizingHorizontal === "HUG") out.push(`#${n.id} "${n.name}" fills a parent that hugs it`);
+    }
   }
   var KIND_TYPES = {
     any: null,
@@ -252,7 +418,8 @@
     boolean: ["BOOLEAN_OPERATION"],
     slice: ["SLICE"],
     image: null,
-    page: ["PAGE"]
+    page: ["PAGE"],
+    slot: ["SLOT"]
   };
   var KINDS = Object.fromEntries(Object.entries(KIND_TYPES).filter(([, types]) => types && types.length === 1).map(([kind, types]) => [types[0], kind]));
   var KIND_ALIAS = { set: "componentSet", "component-set": "componentSet", componentset: "componentSet", rect: "rectangle", layer: "any", "*": "any", img: "image", picture: "image" };
@@ -267,8 +434,8 @@
     if (value === void 0 || value === null) return false;
     if (want instanceof RegExp) return want.test(String(value));
     if (typeof want === "boolean" || typeof want === "number") return value === want || String(value) === String(want);
-    const text = loose ? String(value).toLowerCase() : String(value);
-    const w = loose ? want.toLowerCase() : want;
+    const text = loose ? String(value).trim().toLowerCase() : String(value);
+    const w = loose ? want.trim().toLowerCase() : want;
     if (!w.includes("*")) return text === w;
     const re = new RegExp(`^${w.split("*").map((part) => part.replace(/[.+?^${}()|[\]\\]/g, "\\$&")).join(".*")}$`, "s");
     return re.test(text);
@@ -277,12 +444,47 @@
     const wants = Array.isArray(want) ? want : [want];
     return values.some((value) => wants.some((w) => matchOne(value, w, loose)));
   }
-  var ORIGIN = /* @__PURE__ */ new WeakMap();
+  var ORIGIN = /* @__PURE__ */ new Map();
   var ID = /^#?(I?\d+:\d+(?:;I?\d+:\d+)*)$/;
+  function childrenOf(node) {
+    try {
+      return Array.isArray(node.children) || node.children && typeof node.children.length === "number" ? [...node.children] : [];
+    } catch (error) {
+      return [];
+    }
+  }
+  function findAllIn(node, test2 = () => true) {
+    if (!node || typeof node.findAll !== "function") return [];
+    try {
+      return node.findAll(test2);
+    } catch (error) {
+    }
+    const out = [];
+    const walk = (at) => {
+      for (const child of childrenOf(at)) {
+        try {
+          if (test2(child)) out.push(child);
+        } catch (error) {
+          continue;
+        }
+        walk(child);
+      }
+    };
+    walk(node);
+    return out;
+  }
+  function findOneIn(node, test2) {
+    if (!node || typeof node.findOne !== "function") return null;
+    try {
+      return node.findOne(test2);
+    } catch (error) {
+      return findAllIn(node, test2)[0] || null;
+    }
+  }
   function pairCopy(original, copy) {
-    ORIGIN.set(copy, ORIGIN.get(original) || original.id);
-    const a = original.children || [];
-    const b = copy.children || [];
+    ORIGIN.set(copy.id, ORIGIN.get(original.id) || original.id);
+    const a = childrenOf(original);
+    const b = childrenOf(copy);
     for (let i = 0; i < a.length && i < b.length; i++) pairCopy(a[i], b[i]);
   }
   function propsOf(node) {
@@ -373,7 +575,7 @@
           if (!matchAny([node.name], want, loose)) return false;
           break;
         case "id":
-          if (!matchAny([node.id, ORIGIN.get(node)], want, false)) return false;
+          if (!matchAny([node.id, ORIGIN.get(node.id)], want, false)) return false;
           break;
         case "key":
           if (!matchAny([safe(() => node.key)], want, false)) return false;
@@ -440,7 +642,7 @@
         }
         case "has": {
           const [hk, hf] = Array.isArray(want) ? want : [want, {}];
-          if (!("findAll" in node) || !node.findAll((n) => test(n, hk, hf)).length) return false;
+          if (!findAllIn(node, (n) => test(n, hk, hf)).length) return false;
           break;
         }
         case "where":
@@ -460,16 +662,32 @@
       fail(`no filter "${key}"`, `Filters: ${[...FILTERS].join(", ")}, or a Figma property (layoutMode, opacity\u2026).`);
     }
   }
+  var ALL_TYPES = ["FRAME", "GROUP", "SECTION", "SLOT", "TEXT", "INSTANCE", "COMPONENT", "COMPONENT_SET", "RECTANGLE", "ELLIPSE", "LINE", "VECTOR", "POLYGON", "STAR", "BOOLEAN_OPERATION", "SLICE", "STICKY", "SHAPE_WITH_TEXT", "CONNECTOR", "TABLE", "MEDIA", "EMBED", "LINK_UNFURL", "WIDGET", "STAMP", "HIGHLIGHT", "WASHI_TAPE", "CODE_BLOCK"];
+  function layersIn(root, types) {
+    if ("findAllWithCriteria" in root) {
+      try {
+        return root.findAllWithCriteria({ types: types != null ? types : ALL_TYPES });
+      } catch (error) {
+      }
+    }
+    return types ? findAllIn(root, (n) => types.includes(n.type)) : findAllIn(root);
+  }
   function search(roots, kind = "any", filters = {}, self = true) {
     const types = KIND_TYPES[kindOf(kind)];
     const out = [];
     const seen = /* @__PURE__ */ new Set();
     for (const root of roots) {
-      const inside = "findAllWithCriteria" in root && types ? root.findAllWithCriteria({ types }) : "findAll" in root ? root.findAll(() => true) : [];
+      const inside = layersIn(root, types);
       const candidates = self && root.type !== "DOCUMENT" ? [root, ...inside] : inside;
       checkFilters(filters, candidates.slice(0, 200));
       for (const node of candidates) {
-        if (!seen.has(node) && test(node, kind, filters)) {
+        let match = false;
+        try {
+          match = !seen.has(node) && test(node, kind, filters);
+        } catch (error) {
+          continue;
+        }
+        if (match) {
           seen.add(node);
           out.push(node);
         }
@@ -479,7 +697,7 @@
   }
   function textOf(node) {
     if (node.type === "TEXT") return node.characters;
-    return "findAll" in node ? node.findAll((n) => n.type === "TEXT").map((n) => n.characters).join(" ") : "";
+    return findAllIn(node, (n) => n.type === "TEXT").map((n) => n.characters).join(" ");
   }
   function pageOf(node) {
     let n = node;
@@ -492,6 +710,16 @@
     return [kind || "any", filters || {}];
   }
   var allComponents = null;
+  function closest(names, wanted, count = 5) {
+    const words = (text) => slug(text).split("-").filter(Boolean);
+    const want = words(wanted);
+    const scored = [...new Set(names)].map((name) => {
+      const have = words(name);
+      const shared = want.filter((w) => have.some((h) => h.startsWith(w) || w.startsWith(h))).length;
+      return { name, score: shared + (slug(name).includes(slug(wanted)) ? 1 : 0) };
+    });
+    return scored.filter((item) => item.score > 0).sort((a, b) => b.score - a.score).slice(0, count).map((item) => item.name);
+  }
   async function componentFor(spec2, variant) {
     let found = null;
     if (spec2 && typeof spec2 === "object" && "type" in spec2) found = spec2;
@@ -505,19 +733,25 @@
       }
     }
     if (!found) {
-      if (!allComponents) {
-        await figma.loadAllPagesAsync();
-        allComponents = figma.root.findAllWithCriteria({ types: ["COMPONENT_SET", "COMPONENT"] });
-      }
-      const all = allComponents.filter((node) => !node.removed);
       const top = (node) => !(node.type === "COMPONENT" && node.parent && node.parent.type === "COMPONENT_SET");
-      found = all.find((node) => {
-        try {
-          return node.key === s;
-        } catch (error) {
-          return false;
-        }
-      }) || all.find((node) => node.name === s && top(node)) || all.find((node) => node.name.toLowerCase() === s.toLowerCase() && top(node)) || all.find((node) => slug(node.name) === slug(s) && top(node));
+      const lookUp = () => {
+        const all = allComponents.filter((node) => !node.removed);
+        return all.find((node) => {
+          try {
+            return node.key === s;
+          } catch (error) {
+            return false;
+          }
+        }) || all.find((node) => node.name === s && top(node)) || all.find((node) => node.name.toLowerCase() === s.toLowerCase() && top(node)) || all.find((node) => slug(node.name) === slug(s) && top(node));
+      };
+      const known = Boolean(allComponents);
+      if (!allComponents) await figma.loadAllPagesAsync();
+      allComponents != null ? allComponents : allComponents = figma.root.findAllWithCriteria({ types: ["COMPONENT_SET", "COMPONENT"] });
+      found = lookUp();
+      if (!found && known) {
+        allComponents = figma.root.findAllWithCriteria({ types: ["COMPONENT_SET", "COMPONENT"] });
+        found = lookUp();
+      }
     }
     if (!found && /^[0-9a-f]{20,}$/i.test(s)) {
       try {
@@ -530,7 +764,10 @@
         }
       }
     }
-    if (!found) fail(`no component "${s}"`, "List them with $.components() (names, keys and props).");
+    if (!found) {
+      const near = closest((allComponents || []).filter((node) => !node.removed && !(node.type === "COMPONENT" && node.parent && node.parent.type === "COMPONENT_SET")).map((node) => node.name), s);
+      fail(`no component "${s}"`, `${near.length ? `Close ones: ${near.join(", ")}. ` : ""}List them all with $.components() (names, keys and props).`);
+    }
     if (found.type === "COMPONENT_SET") return pickVariant(found, variant || {});
     if (found.type === "COMPONENT" && variant && Object.keys(variant).length && found.parent && found.parent.type === "COMPONENT_SET") {
       return pickVariant(found.parent, __spreadValues(__spreadValues({}, found.variantProperties || {}), variant));
@@ -584,10 +821,20 @@
     variableCache.set(name, found);
     return found;
   }
+  var styleKeys = {};
   async function styleFor(name, type) {
+    var _a;
     const list = type === "TEXT" ? await figma.getLocalTextStylesAsync() : type === "PAINT" ? await figma.getLocalPaintStylesAsync() : type === "EFFECT" ? await figma.getLocalEffectStylesAsync() : await figma.getLocalGridStylesAsync();
     const found = list.find((s) => s.name === name || s.key === name) || list.find((s) => slug(s.name) === slug(name));
     if (found) return found;
+    const key = styleKeys[name] || ((_a = Object.entries(styleKeys).find(([known]) => slug(known) === slug(name))) == null ? void 0 : _a[1]) || (/^[0-9a-f]{30,}$/i.test(name) ? name : "");
+    if (key) {
+      try {
+        const imported = await figma.importStyleByKeyAsync(key);
+        if (imported && imported.type === type) return imported;
+      } catch (error) {
+      }
+    }
     return fail(`no ${type.toLowerCase()} style "${name}"`, `Some there are: ${list.slice(0, 10).map((s) => s.name).join(", ") || "(none)"}.`);
   }
   var loadedFonts = /* @__PURE__ */ new Set();
@@ -598,11 +845,46 @@
     await figma.loadFontAsync(font);
     loadedFonts.add(key);
   }
+  var INTER_STYLES = { 100: "Thin", 200: "Extra Light", 300: "Light", 400: "Regular", 500: "Medium", 600: "Semi Bold", 700: "Bold", 800: "Extra Bold", 900: "Black" };
+  var unloadable = /* @__PURE__ */ new Set();
+  var fontNotes = [];
+  async function fontOrFallback(font) {
+    const key = `${font.family}/${font.style}`;
+    if (!unloadable.has(key)) {
+      try {
+        await loadFont(font);
+        return font;
+      } catch (error) {
+        unloadable.add(key);
+        fontNotes.push(`Figma can't load the font "${font.family} ${font.style}" (not installed on this computer?): its text was set in Inter instead. Install the font to keep the design's type.`);
+      }
+    }
+    const italic = /italic/i.test(font.style);
+    const base = INTER_STYLES[Math.round(styleWeight(font.style) / 100) * 100] || "Regular";
+    const fallback = { family: "Inter", style: italic ? base === "Regular" ? "Italic" : `${base} Italic` : base };
+    try {
+      await loadFont(fallback);
+      return fallback;
+    } catch (error) {
+      await loadFont({ family: "Inter", style: "Regular" });
+      return { family: "Inter", style: "Regular" };
+    }
+  }
+  function takeFontNotes() {
+    return fontNotes.splice(0);
+  }
   async function loadFontsIn(node) {
-    const texts = node.type === "TEXT" ? [node] : "findAll" in node ? node.findAll((n) => n.type === "TEXT") : [];
+    const texts = node.type === "TEXT" ? [node] : findAllIn(node, (n) => n.type === "TEXT");
     for (const t of texts) {
-      if (t.fontName !== figma.mixed) await loadFont(t.fontName);
-      else for (const font of t.getRangeAllFontNames(0, t.characters.length)) await loadFont(font);
+      if (t.fontName !== figma.mixed) {
+        const font = await fontOrFallback(t.fontName);
+        if (font !== t.fontName) t.fontName = font;
+        continue;
+      }
+      for (const segment of t.getStyledTextSegments(["fontName"])) {
+        const font = await fontOrFallback(segment.fontName);
+        if (font !== segment.fontName) t.setRangeFontName(segment.start, segment.end, font);
+      }
     }
   }
   var WEIGHTS = {
@@ -932,7 +1214,7 @@
     /** Keeps the layers with a match inside them. */
     has(kind, filters) {
       const [k, f] = spec(kind, filters);
-      return this.pushStack((nodes) => nodes.filter((n) => "findAll" in n && n.findAll((m) => test(m, k, f)).length > 0));
+      return this.pushStack((nodes) => nodes.filter((n) => findAllIn(n, (m) => test(m, k, f)).length > 0));
     }
     is(kind, filters) {
       const [k, f] = spec(kind, filters);
@@ -964,7 +1246,7 @@
     }
     parent(kind, filters) {
       const [k, f] = spec(kind, filters);
-      return this.pushStack((nodes) => nodes.map((n) => n.parent).filter((p) => p && p.type !== "DOCUMENT" && test(p, k, f)));
+      return this.pushStack((nodes) => nodes.map(parentOf).filter((p) => p && p.type !== "DOCUMENT" && test(p, k, f)));
     }
     parents(kind, filters) {
       const [k, f] = spec(kind, filters);
@@ -978,7 +1260,7 @@
     closest(kind, filters) {
       const [k, f] = spec(kind, filters);
       return this.pushStack((nodes) => nodes.map((n) => {
-        for (let p = n; p && p.type !== "DOCUMENT"; p = p.parent) if (test(p, k, f)) return p;
+        for (let p = n; p && p.type !== "DOCUMENT"; p = parentOf(p)) if (test(p, k, f)) return p;
         return null;
       }).filter(Boolean));
     }
@@ -1018,18 +1300,30 @@
       return this._read(async (nodes) => {
         var _a;
         const lines = [];
+        const words = async (node, d) => {
+          if (d >= depth) return;
+          const texts = findAllIn(node, (n) => n.type === "TEXT" && n.visible !== false && !(n.componentPropertyReferences && n.componentPropertyReferences.characters)).slice(0, 8);
+          for (const text of texts) lines.push(`${"  ".repeat(d + 1)}${await describe(text)}`);
+        };
         const walk = async (node, d) => {
           lines.push(`${"  ".repeat(d)}${await describe(node)}`);
-          if (node.type === "INSTANCE" || d >= depth || !("children" in node)) return;
-          for (const child of node.children) await walk(child, d + 1);
+          if (d >= depth || !("children" in node)) return;
+          if (node.type === "INSTANCE" && !hasSlot(node)) return words(node, d);
+          const shell = node.type === "INSTANCE" && hasSlot(node);
+          for (const child of childrenOf(node)) {
+            if (node.type !== "INSTANCE" || child.type === "SLOT" || shell && hasSlot(child)) await walk(child, d + 1);
+            else if (shell && child.visible !== false) {
+              await walk(child, d + 1);
+            }
+          }
         };
         for (const node of nodes) await walk(node, 0);
         return options.max ? budgeted(lines, (_a = options.offset) != null ? _a : 0, options.max) : lines.join("\n");
       });
     }
-    /** What looks wrong in these layers and inside them: zero sizes, empty or clipped text, parts cut off, fill inside hug. */
-    lint() {
-      return this._read((nodes) => lintNodes(nodes));
+    /** What looks wrong in these layers and inside them: zero sizes, empty or clipped text, parts cut off, fill inside hug; then what's off the file's system (lintNodes). */
+    lint(options = {}) {
+      return this._read((nodes) => lintNodes(nodes, options));
     }
     describe() {
       return this._read(async (nodes) => Promise.all(nodes.map(describe)));
@@ -1100,7 +1394,7 @@
           const key = Object.keys(props).find((k) => props[k].type === "TEXT");
           if (key) return setProps(this._scope, node, { [key]: v });
         }
-        const target = node.type === "TEXT" ? node : "findOne" in node ? node.findOne((n) => n.type === "TEXT") : null;
+        const target = node.type === "TEXT" ? node : findOneIn(node, (n) => n.type === "TEXT");
         if (!target) fail(`#${node.id} has no text`, `Select a text layer, or append one: .append('<text value="\u2026"/>').`);
         await setText(this._scope, target, v);
       });
@@ -1203,7 +1497,17 @@
       return this._apply("show", (node) => this._scope.set(node, "visible", true));
     }
     hide() {
-      return this._apply("hide", (node) => this._scope.set(node, "visible", false));
+      const owners = async () => {
+        for (let q = this._prev; q; q = q._prev) {
+          const found = (await q._p).filter((n) => n && n.type === "INSTANCE");
+          if (found.length) return found;
+        }
+        return [];
+      };
+      return this._apply("hide", async (node) => {
+        this._scope.set(node, "visible", false);
+        await fitAround(this._scope, node, owners);
+      });
     }
     toggle(state) {
       return this._apply("toggle", (node) => this._scope.set(node, "visible", state === void 0 ? !node.visible : state));
@@ -1427,6 +1731,184 @@
       return this.toComponent(name, options);
     }
     /**
+     * Instances made plain frames, for when the component itself can't do what the
+     * screen needs (its layout is fixed, it can't stretch). Selects the frames, so a
+     * chain goes on into them: .detach().find('text', { name: 'Amount' }).set(…). Their
+     * layers' ids are new: reach them through the chain, not by the old ids.
+     */
+    detach() {
+      const s = this._scope;
+      return this.pushStack((nodes) => nodes.map((node) => {
+        if (node.type !== "INSTANCE") return node;
+        const backup = s.atomic ? node.clone() : null;
+        if (backup) {
+          backup.visible = false;
+          if (node.parent) node.parent.insertChild(node.parent.children.indexOf(node) + 1, backup);
+        }
+        let frame;
+        try {
+          frame = node.detachInstance();
+        } catch (error) {
+          if (backup) backup.remove();
+          fail(`#${node.id} can't be detached`, "Only an instance the screen owns can be: not one inside another component (detach that one first).");
+        }
+        if (backup) {
+          s.removed.push(backup);
+          s.undo.push(() => {
+            try {
+              backup.visible = true;
+              s.removed.splice(s.removed.indexOf(backup), 1);
+            } catch (error) {
+            }
+          });
+        }
+        s.make(frame);
+        s.note(`detach #${node.id} \u2192 #${frame.id}`);
+        return frame;
+      }), "detach");
+    }
+    // ── Arranging: what designers do with the align and distribute buttons ──
+    /** Lines the layers up on one edge or centre of the box around them all: 'left' | 'center' | 'right' | 'top' | 'middle' | 'bottom'. */
+    align(edge) {
+      const s = this._scope;
+      return this.pushStack((nodes) => {
+        const free = nodes.filter((n) => !inAutoLayout(n));
+        if (!free.length) return nodes;
+        const box = boxOf(free);
+        for (const n of free) {
+          if (edge === "left") s.set(n, "x", box.x);
+          else if (edge === "right") s.set(n, "x", box.x + box.width - n.width);
+          else if (edge === "center") s.set(n, "x", box.x + (box.width - n.width) / 2);
+          else if (edge === "top") s.set(n, "y", box.y);
+          else if (edge === "bottom") s.set(n, "y", box.y + box.height - n.height);
+          else if (edge === "middle") s.set(n, "y", box.y + (box.height - n.height) / 2);
+          else fail(`no edge "${edge}"`, "Edges: left, center, right, top, middle, bottom.");
+        }
+        return nodes;
+      }, "align");
+    }
+    /** Spaces the layers out in a row or column: evenly between the first and last, or `gap` apart from the first. */
+    distribute(axis = "horizontal", gap) {
+      const s = this._scope;
+      return this.pushStack((nodes) => {
+        const free = nodes.filter((n) => !inAutoLayout(n));
+        const along = axis === "vertical" ? "y" : "x";
+        const size = axis === "vertical" ? "height" : "width";
+        const sorted = [...free].sort((a, b) => a[along] - b[along]);
+        if (sorted.length < 2) return nodes;
+        const total = sorted.reduce((sum, n) => sum + n[size], 0);
+        const first = sorted[0];
+        const last = sorted[sorted.length - 1];
+        const space = gap != null ? gap : (last[along] + last[size] - first[along] - total) / (sorted.length - 1);
+        let at = first[along];
+        for (const n of sorted) {
+          if (n !== first) s.set(n, along, at);
+          at += n[size] + space;
+        }
+        return nodes;
+      }, "distribute");
+    }
+    /** Puts each layer next to another: 'below' | 'above' | 'right' | 'left' of `target`, `gap` apart, lined up with it. */
+    place(where, target, gap = 24) {
+      const s = this._scope;
+      return this.pushStack(async (nodes) => {
+        const [anchor] = await resolveInput(s, target);
+        if (!anchor) fail("nothing to place it next to", "Give a layer: .place('below', '#12:40').");
+        const a = anchor.absoluteBoundingBox || { x: anchor.x, y: anchor.y, width: anchor.width, height: anchor.height };
+        for (const n of nodes) {
+          if (inAutoLayout(n)) continue;
+          const origin = n.parent && n.parent.type !== "PAGE" && n.parent.absoluteBoundingBox ? n.parent.absoluteBoundingBox : { x: 0, y: 0 };
+          const x = where === "right" ? a.x + a.width + gap : where === "left" ? a.x - n.width - gap : a.x;
+          const y = where === "below" ? a.y + a.height + gap : where === "above" ? a.y - n.height - gap : a.y;
+          s.set(n, "x", x - origin.x);
+          s.set(n, "y", y - origin.y);
+        }
+        return nodes;
+      }, "place");
+    }
+    /** Shrinks (or grows) a frame to its content: an auto layout one hugs it, any other is cut to the box around its children. */
+    fit() {
+      const s = this._scope;
+      return this._apply("fit", (node) => {
+        if (!("children" in node) || !node.children.length) return;
+        if (node.layoutMode && node.layoutMode !== "NONE") {
+          s.set(node, "layoutSizingHorizontal", "HUG");
+          s.set(node, "layoutSizingVertical", "HUG");
+          return;
+        }
+        const box = boxOf(node.children.filter((c) => c.visible !== false));
+        for (const child of node.children) {
+          s.set(child, "x", child.x - box.x);
+          s.set(child, "y", child.y - box.y);
+        }
+        const [w, h] = [node.width, node.height];
+        node.resizeWithoutConstraints(Math.max(1, box.width), Math.max(1, box.height));
+        s.did(node, () => node.resizeWithoutConstraints(w, h));
+        s.set(node, "x", node.x + box.x);
+        s.set(node, "y", node.y + box.y);
+      });
+    }
+    // ── A component's properties and slots ──
+    /** Renames a property, or changes its default: .editProp('Label', { name: 'Title', default: 'Buy' }). */
+    editProp(name, change) {
+      const s = this._scope;
+      return this._apply("editProp", (node) => {
+        const owner = node.type === "COMPONENT" && node.parent && node.parent.type === "COMPONENT_SET" ? node.parent : node;
+        const defs = owner.componentPropertyDefinitions || {};
+        const key = Object.keys(defs).find((k) => readable(k) === name || slug(readable(k)) === slug(name));
+        if (!key) fail(`"${owner.name}" has no property "${name}"`, `Its properties: ${Object.keys(defs).map(readable).join(", ") || "(none)"}.`);
+        const before = __spreadValues({ name: readable(key) }, defs[key].type !== "VARIANT" && defs[key].type !== "SLOT" ? { defaultValue: defs[key].defaultValue } : {});
+        const now = owner.editComponentProperty(key, __spreadValues(__spreadValues({}, change.name ? { name: change.name } : {}), change.default !== void 0 ? { defaultValue: change.default } : {}));
+        s.did(owner, () => {
+          try {
+            owner.editComponentProperty(now, before);
+          } catch (error) {
+          }
+        });
+        s.note(`editProp "${name}" on #${owner.id}`);
+      });
+    }
+    /** Removes a property from a component or set (the layers it drove keep their look). */
+    removeProp(name) {
+      const s = this._scope;
+      return this._apply("removeProp", (node) => {
+        const owner = node.type === "COMPONENT" && node.parent && node.parent.type === "COMPONENT_SET" ? node.parent : node;
+        const defs = owner.componentPropertyDefinitions || {};
+        const key = Object.keys(defs).find((k) => readable(k) === name || slug(readable(k)) === slug(name));
+        if (!key) fail(`"${owner.name}" has no property "${name}"`, `Its properties: ${Object.keys(defs).map(readable).join(", ") || "(none)"}.`);
+        if (defs[key].type === "VARIANT") fail(`"${name}" is a variant axis`, "Variants are removed by removing the variant components themselves.");
+        const was = defs[key];
+        owner.deleteComponentProperty(key);
+        s.did(owner, () => {
+          try {
+            owner.addComponentProperty(readable(key), was.type, was.defaultValue);
+          } catch (error) {
+          }
+        });
+        s.note(`removeProp "${name}" on #${owner.id}`);
+      });
+    }
+    /** A slot in a component (where an instance's own content goes), named, `gap`/auto layout as a column: selects the slot. */
+    addSlot(name = "Content") {
+      const s = this._scope;
+      return this.pushStack((nodes) => nodes.map((node) => {
+        if (node.type !== "COMPONENT") fail(`#${node.id} isn't a component`, "A slot goes in a component: $('component', { name: 'Card' }).addSlot('Content').");
+        const slot = node.createSlot();
+        slot.name = name;
+        s.make(slot);
+        s.note(`addSlot "${name}" in #${node.id}`);
+        return slot;
+      }), "addSlot");
+    }
+    /** Puts a slot back to its component's own content (on an instance's slot). */
+    resetSlot() {
+      return this._apply("resetSlot", (node) => {
+        if (node.type !== "SLOT") fail(`#${node.id} isn't a slot`, "Find it first: screen.find('slot', { name: 'Content' }).resetSlot().");
+        node.resetSlot();
+        this._scope.changed.add(node);
+      });
+    }
+    /**
      * variants({ 'State=Default': null, 'State=Disabled': v => v.find('instance[component=Button]').variant({ State: 'Disabled' }) })
      * on a component: one copy per variant, each changed by its function, combined into a set laid out in a grid.
      */
@@ -1558,7 +2040,7 @@
       const s = this._scope;
       return this.pushStack(async (nodes) => {
         const targets = await resolveInput(s, target);
-        if (!targets.length) fail(`${op}: the target matched nothing`, "");
+        if (!targets.length) fail(`${op}: the target matched nothing`, "Check its id or filters against the outline: the layer may have moved, or been renamed.");
         const out = [];
         targets.forEach((t, ti) => {
           const batch = ti === 0 ? nodes : nodes.map((n) => s.make(n.clone()));
@@ -1591,7 +2073,7 @@
       return this.pushStack((nodes) => nodes.map((node) => {
         const copy = node.clone();
         pairCopy(node, copy);
-        if (copy.parent && node.parent === copy.parent) copy.parent.insertChild(copy.parent.children.indexOf(node) + 1, copy);
+        if (node.parent) node.parent.insertChild(node.parent.children.indexOf(node) + 1, copy);
         return this._scope.make(copy);
       }), "clone");
     }
@@ -1741,10 +2223,14 @@
       return this.pushStack(async (nodes) => {
         const out = [];
         for (let i = 0; i < nodes.length; i++) {
-          const host = content === void 0 ? nodes[i].parent : nodes[i];
+          let host = content === void 0 ? nodes[i].parent : nodes[i];
+          if (host.type === "INSTANCE") host = (host.children || []).find((child) => child.type === "SLOT") || fail(`#${host.id} is an instance: overlay a frame, or a shell with a slot`, "Overlay on the screen frame, or detach the instance first.");
           const layers = content === void 0 ? [nodes[i]] : await this._content(content, null, i, nodes[i]);
-          for (const layer2 of layers) {
-            if (layer2.parent !== host) moveNode(s, layer2, () => host.appendChild(layer2));
+          for (let layer2 of layers) {
+            if (layer2.parent !== host) {
+              moveNode(s, layer2, () => host.appendChild(layer2));
+              if (host.type === "SLOT") layer2 = host.children[host.children.length - 1];
+            }
             if ("layoutMode" in host && host.layoutMode !== "NONE") s.set(layer2, "layoutPositioning", "ABSOLUTE");
             applyPending(layer2, host);
             const [v, h] = where === "center" ? ["center", "center"] : where.includes("-") ? where.split("-") : [where, "center"];
@@ -1784,7 +2270,7 @@
       return this._apply("navigateTo", async (node) => {
         var _a;
         const [dest] = await resolveInput(this._scope, target);
-        if (!dest) fail("navigateTo: the target matched nothing", "");
+        if (!dest) fail("navigateTo: the target matched nothing", "Give the screen to go to by its id (#12:34), from figma_status or the outline.");
         const triggers = { click: "ON_CLICK", tap: "ON_CLICK", hover: "ON_HOVER", press: "ON_PRESS", drag: "ON_DRAG" };
         const transitions = { dissolve: "DISSOLVE", smart: "SMART_ANIMATE", move: "MOVE_IN", push: "PUSH", slide: "SLIDE_IN" };
         const kind = options.transition && options.transition !== "instant" ? transitions[options.transition] : null;
@@ -1910,7 +2396,10 @@
     }
     /** devStatus('ready' | 'completed' | null) on top-level frames, sections and components. */
     devStatus(status) {
-      return this._apply("devStatus", (node) => this._scope.set(node, "devStatus", status ? { type: status === "ready" ? "READY_FOR_DEV" : "COMPLETED" } : null));
+      return this._apply("devStatus", (node) => {
+        if (!node.parent || node.parent.type !== "PAGE" && node.parent.type !== "SECTION") fail(`#${node.id} is inside another layer`, "Mark the screen (a frame on the page or in a section) ready for dev, not a layer in it.");
+        this._scope.set(node, "devStatus", status ? { type: status === "ready" ? "READY_FOR_DEV" : "COMPLETED" } : null);
+      });
     }
   };
   var TextRange = class {
@@ -1938,8 +2427,7 @@
             const now = node.getRangeFontName(this.start, end);
             const family = key === "font-family" ? String(v) : now === figma.mixed ? node.getRangeFontName(this.start, this.start + 1).family : now.family;
             const style = key === "font-family" ? now === figma.mixed ? "Regular" : now.style : await fontStyleFor(family, key === "font-style" ? 400 : v, key === "font-style" && v === "italic");
-            await loadFont({ family, style });
-            node.setRangeFontName(this.start, end, { family, style });
+            node.setRangeFontName(this.start, end, await fontOrFallback({ family, style }));
           } else if (key === "text-decoration") node.setRangeTextDecoration(this.start, end, String(v).toUpperCase() === "LINE-THROUGH" ? "STRIKETHROUGH" : String(v).toUpperCase());
           else if (key === "text-case") node.setRangeTextCase(this.start, end, textCase(v));
           else if (key === "letter-spacing") node.setRangeLetterSpacing(this.start, end, spacing(v));
@@ -1988,7 +2476,7 @@
         const path = name.slice(0, slash).split("/");
         prop = name.slice(slash + 1);
         for (const part of path) {
-          const next = owner.findOne ? owner.findOne((n) => n.type === "INSTANCE" && (n.name === part || slug(n.name) === slug(part))) : null;
+          const next = findOneIn(owner, (n) => n.type === "INSTANCE" && (n.name === part || slug(n.name) === slug(part)));
           if (!next) fail(`no instance "${part}" inside "${owner.name}"`, `Instances inside: ${(owner.findAll ? owner.findAll((n) => n.type === "INSTANCE") : []).slice(0, 8).map((n) => n.name).join(", ")}.`);
           owner = next;
         }
@@ -2007,7 +2495,14 @@
       else if (type === "VARIANT") {
         const main = syncMain(owner);
         const options = main && main.parent && main.parent.componentPropertyDefinitions ? main.parent.componentPropertyDefinitions[key].variantOptions || [] : [];
-        v = options.find((o) => slug(o) === slug(String(v))) || String(v);
+        const want = slug(String(v));
+        const stem = (x) => x.replace(/(d|ed|ing|s)$/, "");
+        const near = options.filter((o) => {
+          const have = slug(o);
+          return have.startsWith(want) || want.startsWith(have) || stem(have) === stem(want);
+        });
+        v = options.find((o) => slug(o) === want) || (near.length === 1 ? near[0] : "") || String(v);
+        if (!options.includes(String(v)) && options.length) fail(`"${owner.name}" has no ${readable(key)} "${values[name]}"`, `Its ${readable(key)} options: ${options.join(", ")}.`);
       }
       if (type === "TEXT") await loadFontsIn(owner);
       if (owner === node) change[key] = v;
@@ -2110,6 +2605,76 @@
       });
     }
   }
+  async function localVariable(name, collection) {
+    let all = await figma.variables.getLocalVariablesAsync();
+    if (collection) {
+      const c = await collectionFor(collection);
+      all = all.filter((v) => v.variableCollectionId === c.id);
+    }
+    const found = all.find((v) => v.name === name) || all.find((v) => slug(v.name) === slug(name));
+    if (!found) {
+      const near = closest(all.map((v) => v.name), name);
+      fail(`no variable "${name}"${collection ? ` in ${collection}` : ""}`, near.length ? `Close ones: ${near.join(", ")}.` : "List them with await $.variables().");
+    }
+    return found;
+  }
+  function modeIn(collection, name) {
+    const found = collection.modes.find((m) => m.name === name) || collection.modes.find((m) => slug(m.name) === slug(name));
+    if (!found) fail(`"${collection.name}" has no mode "${name}"`, `Its modes: ${collection.modes.map((m) => m.name).join(", ")}.`);
+    return found;
+  }
+  async function localStyle(name, type) {
+    const all = [
+      ...await figma.getLocalPaintStylesAsync(),
+      ...await figma.getLocalTextStylesAsync(),
+      ...await figma.getLocalEffectStylesAsync(),
+      ...figma.getLocalGridStylesAsync ? await figma.getLocalGridStylesAsync() : []
+    ].filter((style) => !type || style.type === type);
+    const found = all.find((style) => style.name === name) || all.find((style) => slug(style.name) === slug(name));
+    if (!found) {
+      const near = closest(all.map((style) => style.name), name);
+      fail(`no style "${name}"`, near.length ? `Close ones: ${near.join(", ")}.` : "List them with await $.styles().");
+    }
+    return found;
+  }
+  var SCOPES = {
+    all: "ALL_SCOPES",
+    fill: "ALL_FILLS",
+    fills: "ALL_FILLS",
+    "frame-fill": "FRAME_FILL",
+    "shape-fill": "SHAPE_FILL",
+    "text-fill": "TEXT_FILL",
+    stroke: "STROKE_COLOR",
+    "stroke-color": "STROKE_COLOR",
+    effect: "EFFECT_COLOR",
+    "effect-color": "EFFECT_COLOR",
+    radius: "CORNER_RADIUS",
+    "corner-radius": "CORNER_RADIUS",
+    size: "WIDTH_HEIGHT",
+    "width-height": "WIDTH_HEIGHT",
+    gap: "GAP",
+    spacing: "GAP",
+    "stroke-width": "STROKE_FLOAT",
+    "effect-size": "EFFECT_FLOAT",
+    opacity: "OPACITY",
+    text: "TEXT_CONTENT",
+    "text-content": "TEXT_CONTENT",
+    "font-family": "FONT_FAMILY",
+    "font-style": "FONT_STYLE",
+    "font-weight": "FONT_WEIGHT",
+    "font-size": "FONT_SIZE",
+    "line-height": "LINE_HEIGHT",
+    "letter-spacing": "LETTER_SPACING",
+    "paragraph-spacing": "PARAGRAPH_SPACING",
+    "paragraph-indent": "PARAGRAPH_INDENT"
+  };
+  function scopeOf(word) {
+    const upper = String(word).trim().toUpperCase().replace(/[\s-]+/g, "_");
+    if (Object.values(SCOPES).includes(upper)) return upper;
+    const found = SCOPES[slug(word)];
+    if (!found) fail(`no scope "${word}"`, `Scopes: ${Object.keys(SCOPES).join(", ")}.`);
+    return found;
+  }
   async function collectionFor(name) {
     const all = await figma.variables.getLocalVariableCollectionsAsync();
     const found = all.find((c) => c.name === name) || all.find((c) => slug(c.name) === slug(name));
@@ -2123,7 +2688,12 @@
     if (type === "TEXT") {
       if (node.type !== "TEXT") fail(`#${node.id} isn't text`, 'textStyle() is for text layers: .find("text").textStyle(\u2026).');
       await loadFontsIn(node);
-      await loadFont(style.fontName);
+      try {
+        await loadFont(style.fontName);
+      } catch (error) {
+        s.warnings.push(`text style "${name}" not applied: its font "${style.fontName.family} ${style.fontName.style}" can't be loaded in Figma here`);
+        return;
+      }
     }
     const old = node[field];
     await node[setter](style.id);
@@ -2452,9 +3022,8 @@
         const now = node.fontName === figma.mixed ? node.getRangeFontName(0, 1) : node.fontName;
         const fam = family !== void 0 ? String(family) : now.family;
         const italic = fontStyle === "italic" || fontStyle === void 0 && /italic/i.test(now.style);
-        const style = weight !== void 0 ? await fontStyleFor(fam, weight, italic) : family !== void 0 ? await fontStyleFor(fam, styleWeight(now.style), italic) : await fontStyleFor(fam, styleWeight(now.style), italic);
-        await loadFont({ family: fam, style });
-        s.set(node, "fontName", { family: fam, style });
+        const style = await fontStyleFor(fam, weight !== void 0 ? weight : styleWeight(now.style), italic);
+        s.set(node, "fontName", await fontOrFallback({ family: fam, style }));
       }
     }
     const textKeys = [
@@ -2613,8 +3182,8 @@
         if (!ID.test(id)) fail(`"${raw}" isn't a layer id`, "Ids look like #12:34. Find by name with $('any', { name: '\u2026' }).");
         let node = null;
         for (const root of roots) {
-          if (root.id === id || ORIGIN.get(root) === id) node = root;
-          node = node || ("findOne" in root ? root.findOne((n) => ORIGIN.get(n) === id || n.id === id) : null);
+          if (root.id === id || ORIGIN.get(root.id) === id) node = root;
+          node = node || findOneIn(root, (n) => ORIGIN.get(n.id) === id || n.id === id);
           if (node) break;
         }
         if (!node && within === void 0) {
@@ -2733,58 +3302,288 @@
       `fill: ${(await figma.getLocalPaintStylesAsync()).map((x) => x.name).join(", ") || "(none)"}`,
       `effect: ${(await figma.getLocalEffectStylesAsync()).map((x) => x.name).join(", ") || "(none)"}`
     ].join("\n"));
-    $.createVariable = (collectionName, name, type, values) => s.enqueue(async () => {
+    const undoable = (undo) => {
+      if (s.atomic) s.undo.push(undo);
+    };
+    const removeLater = (remove) => {
+      if (!s.atomic) {
+        remove();
+        return;
+      }
+      const entry = { removed: false, remove: () => {
+        entry.removed = true;
+        remove();
+      } };
+      s.removed.push(entry);
+      s.undo.push(() => {
+        s.removed.splice(s.removed.indexOf(entry), 1);
+      });
+    };
+    const change = (target, field, value) => {
+      const old = target[field];
+      target[field] = value;
+      undoable(() => {
+        try {
+          target[field] = old;
+        } catch (error) {
+        }
+      });
+    };
+    $.createVariable = (collectionName, name, type, values, options2 = {}) => s.enqueue(async () => {
       const collections = await figma.variables.getLocalVariableCollectionsAsync();
       let collection = collections.find((c) => c.name === collectionName) || collections.find((c) => slug(c.name) === slug(collectionName));
-      if (!collection) collection = figma.variables.createVariableCollection(collectionName);
+      if (!collection) {
+        const made = collection = figma.variables.createVariableCollection(collectionName);
+        undoable(() => {
+          try {
+            made.remove();
+          } catch (error) {
+          }
+        });
+      }
       const figmaType = { color: "COLOR", number: "FLOAT", float: "FLOAT", string: "STRING", boolean: "BOOLEAN" }[type] || "STRING";
       const local = await figma.variables.getLocalVariablesAsync();
-      const variable = local.find((v) => v.name === name && v.variableCollectionId === collection.id) || figma.variables.createVariable(name, collection, figmaType);
+      let variable = local.find((v) => v.name === name && v.variableCollectionId === collection.id);
+      if (!variable) {
+        const made = variable = figma.variables.createVariable(name, collection, figmaType);
+        undoable(() => {
+          try {
+            made.remove();
+          } catch (error) {
+          }
+        });
+      }
       const byMode = values && typeof values === "object" && !parseColor(values) ? values : { [collection.modes[0].name]: values };
       for (const modeName of Object.keys(byMode)) {
         let mode = collection.modes.find((m) => slug(m.name) === slug(modeName));
         if (!mode) {
           if (collection.modes.length === 1 && Object.keys(byMode).length > 1 && /^mode/i.test(collection.modes[0].name)) {
-            collection.renameMode(collection.modes[0].modeId, modeName);
+            const first = collection.modes[0];
+            const before = first.name;
+            collection.renameMode(first.modeId, modeName);
+            undoable(() => {
+              try {
+                collection.renameMode(first.modeId, before);
+              } catch (error) {
+              }
+            });
             mode = collection.modes[0];
-          } else mode = collection.modes.find((m) => m.modeId === collection.addMode(modeName));
+          } else {
+            const modeId2 = collection.addMode(modeName);
+            undoable(() => {
+              try {
+                collection.removeMode(modeId2);
+              } catch (error) {
+              }
+            });
+            mode = collection.modes.find((m) => m.modeId === modeId2);
+          }
         }
         const raw = byMode[modeName];
         const color = figmaType === "COLOR" ? parseColor(raw) : null;
         const value = typeof raw === "string" && raw.startsWith("$") ? figma.variables.createVariableAlias(await variableFor(raw)) : color ? { r: color.r, g: color.g, b: color.b, a: color.a } : figmaType === "FLOAT" ? px(raw) : raw;
-        variable.setValueForMode(mode.modeId, value);
+        const old = variable.valuesByMode ? variable.valuesByMode[mode.modeId] : void 0;
+        const target = variable;
+        const modeId = mode.modeId;
+        variable.setValueForMode(modeId, value);
+        if (old !== void 0) undoable(() => {
+          try {
+            target.setValueForMode(modeId, old);
+          } catch (error) {
+          }
+        });
+      }
+      if (options2.description !== void 0) change(variable, "description", options2.description);
+      if (options2.scopes) change(variable, "scopes", options2.scopes.map(scopeOf));
+      if (options2.hidden !== void 0) change(variable, "hiddenFromPublishing", options2.hidden);
+      for (const [platform, value] of Object.entries(options2.code || {})) {
+        const key = { web: "WEB", ios: "iOS", android: "ANDROID" }[platform.toLowerCase()];
+        if (!key || typeof value !== "string") continue;
+        const old = variable.codeSyntax ? variable.codeSyntax[key] : void 0;
+        const target = variable;
+        variable.setVariableCodeSyntax(key, value);
+        undoable(() => {
+          try {
+            old ? target.setVariableCodeSyntax(key, old) : target.removeVariableCodeSyntax(key);
+          } catch (error) {
+          }
+        });
       }
       variableCache.delete(name);
       s.note(`variable ${name}`);
       return variable;
     });
-    $.createStyle = (type, name, value) => s.enqueue(async () => {
+    $.renameVariable = (name, newName, collection) => s.enqueue(async () => {
+      const variable = await localVariable(name, collection);
+      const old = variable.name;
+      change(variable, "name", newName);
+      variableNames.set(variable.id, newName);
+      undoable(() => {
+        variableNames.set(variable.id, old);
+      });
+      variableCache.delete(name);
+      variableCache.delete(newName);
+      s.note(`variable ${name} \u2192 ${newName}`);
+      return variable;
+    });
+    $.removeVariable = (name, collection) => s.enqueue(async () => {
+      const variable = await localVariable(name, collection);
+      removeLater(() => {
+        variable.remove();
+        variableNames.delete(variable.id);
+      });
+      variableCache.delete(name);
+      s.note(`variable ${name} removed`);
+    });
+    $.renameCollection = (name, newName) => s.enqueue(async () => {
+      const collection = await collectionFor(name);
+      change(collection, "name", newName);
+      s.note(`variable collection ${name} \u2192 ${newName}`);
+      return collection;
+    });
+    $.removeCollection = (name) => s.enqueue(async () => {
+      const collection = await collectionFor(name);
+      removeLater(() => collection.remove());
+      variableCache.clear();
+      s.note(`variable collection ${name} removed`);
+    });
+    $.renameMode = (collectionName, modeName, newName) => s.enqueue(async () => {
+      const collection = await collectionFor(collectionName);
+      const mode = modeIn(collection, modeName);
+      const old = mode.name;
+      collection.renameMode(mode.modeId, newName);
+      undoable(() => {
+        try {
+          collection.renameMode(mode.modeId, old);
+        } catch (error) {
+        }
+      });
+      s.note(`variable mode ${collection.name}/${old} \u2192 ${newName}`);
+      return collection;
+    });
+    $.removeMode = (collectionName, modeName) => s.enqueue(async () => {
+      const collection = await collectionFor(collectionName);
+      const mode = modeIn(collection, modeName);
+      if (collection.modes.length < 2) fail(`"${collection.name}" has only "${mode.name}"`, "A collection keeps one mode at least: rename it instead.");
+      removeLater(() => collection.removeMode(mode.modeId));
+      s.note(`variable mode ${collection.name}/${mode.name} removed`);
+    });
+    $.createPage = (name) => new Figuery(s, s.enqueue(async () => {
+      const page = figma.createPage();
+      page.name = name;
+      undoable(() => {
+        try {
+          page.remove();
+        } catch (error) {
+        }
+      });
+      s.note(`page "${name}" made`);
+      return [page];
+    }), null);
+    $.renamePage = (name, newName) => s.enqueue(async () => {
+      const page = figma.root.children.find((p) => p.name === name || slug(p.name) === slug(name)) || fail(`no page "${name}"`, `Pages: ${figma.root.children.map((p) => p.name).join(", ")}.`);
+      change(page, "name", newName);
+      s.note(`page "${name}" \u2192 "${newName}"`);
+    });
+    $.removePage = (name) => s.enqueue(async () => {
+      const page = figma.root.children.find((p) => p.name === name || slug(p.name) === slug(name)) || fail(`no page "${name}"`, `Pages: ${figma.root.children.map((p) => p.name).join(", ")}.`);
+      if (page === figma.currentPage) fail(`"${page.name}" is the page you're on`, "Go to another page first: $.page(name) reads one, Figma switches pages itself.");
+      removeLater(() => page.remove());
+      s.note(`page "${page.name}" removed`);
+    });
+    $.fonts = (filter) => s.enqueue(async () => {
+      const families = /* @__PURE__ */ new Map();
+      for (const font of await figma.listAvailableFontsAsync()) {
+        const { family, style } = font.fontName;
+        if (filter && !family.toLowerCase().includes(filter.toLowerCase())) continue;
+        families.set(family, [...families.get(family) || [], style]);
+      }
+      return [...families].slice(0, 200).map(([family, styles]) => `${family}: ${styles.join(", ")}`).join("\n") || "(no fonts)";
+    });
+    $.renameVariables = (find, replace, collection) => s.enqueue(async () => {
+      let count = 0;
+      for (const c of await figma.variables.getLocalVariableCollectionsAsync()) {
+        if (collection && c.name !== collection && slug(c.name) !== slug(collection)) continue;
+        for (const id of c.variableIds) {
+          const variable = await figma.variables.getVariableByIdAsync(id);
+          if (!variable) continue;
+          const next = variable.name.replace(typeof find === "string" ? new RegExp(find.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "g") : find, replace);
+          if (next === variable.name) continue;
+          s.note(`variable "${variable.name}" \u2192 "${next}"`);
+          change(variable, "name", next);
+          count++;
+        }
+      }
+      if (!count) s.warnings.push(`no variable's name has "${find}"`);
+      return count;
+    });
+    $.renameStyles = (find, replace) => s.enqueue(async () => {
+      let count = 0;
+      const all = [...await figma.getLocalTextStylesAsync(), ...await figma.getLocalPaintStylesAsync(), ...await figma.getLocalEffectStylesAsync(), ...await figma.getLocalGridStylesAsync()];
+      for (const style of all) {
+        const next = style.name.replace(typeof find === "string" ? new RegExp(find.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "g") : find, replace);
+        if (next === style.name) continue;
+        s.note(`style "${style.name}" \u2192 "${next}"`);
+        change(style, "name", next);
+        count++;
+      }
+      if (!count) s.warnings.push(`no style's name has "${find}"`);
+      return count;
+    });
+    $.renameStyle = (name, newName) => s.enqueue(async () => {
+      const style = await localStyle(name);
+      change(style, "name", newName);
+      s.note(`style ${name} \u2192 ${newName}`);
+      return style;
+    });
+    $.removeStyle = (name) => s.enqueue(async () => {
+      const style = await localStyle(name);
+      removeLater(() => style.remove());
+      s.note(`style ${name} removed`);
+    });
+    $.createStyle = (type, name, value, options2 = {}) => s.enqueue(async () => {
       var _a;
-      let style;
-      if (type === "paint") {
-        style = figma.createPaintStyle();
+      const figmaType = { paint: "PAINT", text: "TEXT", effect: "EFFECT", grid: "GRID" }[type] || "TEXT";
+      let style = null;
+      try {
+        style = await localStyle(name, figmaType);
+      } catch (error) {
+        style = null;
+      }
+      const isNew = !style;
+      if (isNew) {
+        style = figmaType === "PAINT" ? figma.createPaintStyle() : figmaType === "EFFECT" ? figma.createEffectStyle() : figmaType === "GRID" ? figma.createGridStyle() : figma.createTextStyle();
+        const made = style;
+        undoable(() => {
+          try {
+            made.remove();
+          } catch (error) {
+          }
+        });
+      }
+      const set = (field, next) => isNew ? style[field] = next : change(style, field, next);
+      if (figmaType === "PAINT") {
         const { paints } = await paintsFor(value);
-        style.paints = paints || [];
-      } else if (type === "effect") {
-        style = figma.createEffectStyle();
-        style.effects = typeof value === "string" ? shadows(value) : value;
-      } else if (type === "grid") {
-        style = figma.createGridStyle();
-        style.layoutGrids = value;
+        set("paints", paints || []);
+      } else if (figmaType === "EFFECT") {
+        set("effects", typeof value === "string" ? shadows(value) : value);
+      } else if (figmaType === "GRID") {
+        set("layoutGrids", value);
       } else {
-        style = figma.createTextStyle();
         const v = Object.fromEntries(Object.entries(value).map(([k, x]) => [normalKey(k), x]));
-        const family = String(v["font-family"] || "Inter");
+        const family = String(v["font-family"] || (isNew ? "Inter" : style.fontName.family));
         const fontStyle = await fontStyleFor(family, (_a = v["font-weight"]) != null ? _a : 400, v["font-style"] === "italic");
         await loadFont({ family, style: fontStyle });
-        style.fontName = { family, style: fontStyle };
-        if (v["font-size"] !== void 0) style.fontSize = px(v["font-size"]);
-        if (v["line-height"] !== void 0) style.lineHeight = lineHeight(v["line-height"]);
-        if (v["letter-spacing"] !== void 0) style.letterSpacing = spacing(v["letter-spacing"]);
-        if (v["text-case"] !== void 0) style.textCase = textCase(v["text-case"]);
+        if (!isNew) await loadFont(style.fontName);
+        set("fontName", { family, style: fontStyle });
+        if (v["font-size"] !== void 0) set("fontSize", px(v["font-size"]));
+        if (v["line-height"] !== void 0) set("lineHeight", lineHeight(v["line-height"]));
+        if (v["letter-spacing"] !== void 0) set("letterSpacing", spacing(v["letter-spacing"]));
+        if (v["text-case"] !== void 0) set("textCase", textCase(v["text-case"]));
       }
-      style.name = name;
-      s.note(`style ${name}`);
+      if (isNew) style.name = name;
+      if (options2.description !== void 0) set("description", options2.description);
+      s.note(`style ${name}${isNew ? "" : " updated"}`);
       return style;
     });
     $.transaction = async (fn) => {
@@ -2841,7 +3640,7 @@
       made: [...s.made].filter((n) => !n.removed).map((n) => n.id),
       changed: [...s.changed].filter((n) => !n.removed && !s.made.has(n)).map((n) => n.id),
       log: s.log.slice(),
-      warnings: s.warnings.slice(),
+      warnings: [...s.warnings, ...takeFontNotes()],
       error: s.error ? String(s.error.message || s.error) : null,
       hint: s.error && s.error.hint ? s.error.hint : null
     });

@@ -8,8 +8,11 @@
 //
 // runScript, readLayer and shot run in the plugin's main thread; REFERENCE,
 // scriptIn, markupIn, idsIn and scriptProblems are plain text work and run
-// anywhere (the app or server that talks to the model).
+// anywhere (the app or server that talks to the model). GUIDE (guide.ts) is
+// the longer rulebook, read when a job asks for it.
 import { copyBeside, figuery, KINDS, lintNodes, type FigueryOptions } from './figuery'
+
+export { GUIDE } from './guide'
 
 declare const figma: any
 declare function btoa(data: string): string

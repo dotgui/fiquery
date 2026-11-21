@@ -7,7 +7,7 @@ description: Change, read or sketch Figma designs with figuery (jQuery for Figma
 
 figuery is jQuery for Figma. You change the user's open Figma file by writing a short figuery script and running it with `figuery_run`. It runs all or nothing: if it fails, everything it did is undone and you get the error with a hint saying what's there instead.
 
-**The language:** read [references/cheatsheet.md](references/cheatsheet.md) before writing your first script in a session. It's one page.
+**The language:** read [references/cheatsheet.md](references/cheatsheet.md) before writing your first script in a session. It's one page. Before your first change, read [references/rulebook.md](references/rulebook.md) too: the hard rules, the traps, what each error means, and the checks before and after a run.
 
 ## Tools
 

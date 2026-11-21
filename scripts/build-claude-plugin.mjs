@@ -22,10 +22,12 @@ await build({
 })
 await build({ entryPoints: [join(plugin, 'figma-plugin/code.ts')], bundle: true, format: 'iife', target: 'es2017', outfile: join(plugin, 'figma-plugin/code.js'), logLevel: 'info' })
 
-// The cheat sheet, as the skill's reference.
+// The cheat sheet and the rulebook, as the skill's references.
 const out = join(root, 'node_modules/.cache/figuery-agent.mjs')
 await build({ entryPoints: [join(root, 'src/agent.ts')], bundle: true, format: 'esm', platform: 'neutral', outfile: out, logLevel: 'error' })
-const { REFERENCE } = await import(pathToFileURL(out).href + `?${Date.now()}`)
+const { REFERENCE, GUIDE } = await import(pathToFileURL(out).href + `?${Date.now()}`)
+writeFileSync(join(plugin, 'skills/figuery/references/rulebook.md'), `${GUIDE.replace(/\n/, `\n\nGenerated from \`GUIDE\` in figuery/agent (npm run build:claude-plugin). Don't edit by hand. Here "run" is figuery_run, "read" figuery_read, "shot" figuery_shot.\n`)}
+`)
 writeFileSync(join(plugin, 'skills/figuery/references/cheatsheet.md'), `# figuery cheat sheet
 
 Generated from \`REFERENCE\` in figuery/agent (npm run build:claude-plugin). Don't edit by hand.
