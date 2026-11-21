@@ -515,3 +515,102 @@ const ok = (c, msg) => { if (!c) { console.log('FAIL:', msg); process.exitCode =
   delete broken.children
   card.remove()
 }
+
+// ── Layers Figma rebuilt: a variant switch, an id that's gone, a layer no longer where it was ──
+{
+  // A variant and a text in one props(): the variant first, on its own, then the text on the new layers.
+  const calls = []
+  const real = buy.setProperties
+  buy.setProperties = function (change) { calls.push(Object.keys(change)); return real.call(this, change) }
+  const $ = figuery({ root: screen, atomic: true })
+  $('#' + buy.id).props({ Label: 'Pay', State: 'Disabled' })
+  const err = await $.settle()
+  ok(!err && calls.length === 2 && calls[0].join() === 'State' && calls[1].join() === 'Label#1:2' && buy.main.variantProperties.State === 'Disabled' && buy.props['Label#1:2'].value === 'Pay', 'props(): a variant is switched before the texts, in a call of its own')
+  await $.rollback()
+  buy.setProperties = real
+}
+{
+  const $ = figuery({ root: screen, atomic: true })
+  $('#999:9').text('x')
+  const err = await $.settle()
+  ok(err && /no layer #999:9/.test(err.message) && /Read the outline again/.test(err.hint), '$(#id) that is gone stops the script, saying to read the outline again')
+  await $.rollback()
+}
+{
+  const $ = figuery({ root: screen, atomic: true })
+  $(screen).find('#999:9').text('x')
+  const err = await $.settle()
+  ok(err && /no layer #999:9/.test(err.message), '.find(#id) that is gone stops the script, not a later step on nothing')
+  await $.rollback()
+}
+{
+  // A layer Figma replaced: still parented, no longer among the parent's children.
+  const ghost = title.parent.children[title.parent.children.indexOf(title)]
+  const at = title.parent.children.indexOf(title)
+  title.parent.children.splice(at, 1)
+  const $ = figuery({ root: screen, atomic: true })
+  $(ghost).before('<text value="x"/>')
+  const err = await $.settle()
+  ok(err && /isn't where it was found/.test(err.message) && !/negative index/.test(err.message), 'before() on a rebuilt layer: says so, never an insert at -1')
+  await $.rollback()
+  title.parent.children.splice(at, 0, title)
+}
+{
+  // A shell's slot: Figma's search gives stand-ins for its layers (ids "I<shell>;<slot>;…");
+  // the outline's ids are the slot's real children, and those are what scripts find.
+  const { Node } = file
+  const shellScreen = new Node('FRAME', { name: 'Checkout' })
+  const shell = new Node('INSTANCE', { name: 'Shells/Level 2', props: {} })
+  const slot = new Node('SLOT', { name: 'Content', id: `I${shell.id};9:1` })
+  const real = new Node('FRAME', { name: 'Form' })
+  shellScreen.appendChild(shell); shell.appendChild(slot); slot.appendChild(real)
+  const standIn = new Node('FRAME', { name: 'Form', id: `${slot.id};${real.id}x` })
+  shellScreen.findAllWithCriteria = ({ types }) => [shell, slot, standIn].filter((n) => types.includes(n.type))
+  screen.appendChild(shellScreen)
+  const $ = figuery({ root: shellScreen, atomic: true })
+  const byId = await $(shellScreen).find('#' + real.id)
+  const byName = await $(shellScreen).find('frame', { name: 'Form' })
+  ok(byId.length === 1 && byId[0] === real && byName.length === 1 && byName[0] === real, 'a layer in a shell\'s slot: found by its outline id and by name, never Figma\'s stand-in')
+  await $.rollback()
+  shellScreen.remove()
+}
+{
+  // A layer Figma's search doesn't return at all: found by Figma's own lookup, inside the screen.
+  const { Node } = file
+  const box = new Node('FRAME', { name: 'Box' })
+  const hidden = new Node('FRAME', { name: 'Deep' })
+  box.appendChild(hidden)
+  screen.appendChild(box)
+  const realFindAll = box.findAll
+  box.findAll = () => []
+  box.findAllWithCriteria = () => []
+  box.findOne = () => null
+  const $ = figuery({ root: screen, atomic: true })
+  const got = await $(box).find('#' + hidden.id)
+  ok(got.length === 1 && got[0] === hidden, '.find(#id): Figma\'s own lookup finds a layer its search misses (a slot\'s)')
+  await $.rollback()
+  box.findAll = realFindAll
+  delete box.findAllWithCriteria
+  delete box.findOne
+  box.remove()
+}
+{
+  // An id the outline showed, gone since (the layer rebuilt): the one layer with its name, said in the log.
+  const { Node, Text } = file
+  const card = new Node('FRAME', { name: 'Card' })
+  const old = new Text({ name: 'Heading', characters: 'Old' })
+  card.appendChild(old)
+  screen.appendChild(card)
+  const $ = figuery({ root: screen, atomic: true })
+  await $(card).outline(3)
+  const oldId = old.id
+  old.remove()
+  const fresh = new Text({ name: 'Heading', characters: 'Old' })
+  card.appendChild(fresh)
+  $(card).find('#' + oldId).text('New')
+  const err = await $.settle()
+  const report = $.report()
+  ok(!err && fresh.characters === 'New' && report.warnings.some((w) => w.includes(`used #${fresh.id}`)), 'an id that\'s gone: the one layer with the name the outline showed, said in the log')
+  await $.rollback()
+  card.remove()
+}

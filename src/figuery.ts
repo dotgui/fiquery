@@ -557,8 +557,17 @@ export function childrenOf(node: any): any[] {
  * Every layer inside `node` that passes `test`: Figma's own search, or, when a broken
  * layer inside makes it throw, a walk that skips what can't be read.
  */
+/**
+ * A search test Figma can call safely: reading a layer it has lost inside an instance throws, and
+ * Figma reports a throw inside its own findAll as a plugin error (the red banner) even when caught.
+ */
+function safeTest(test: (n: any) => boolean): (n: any) => boolean {
+  return (n: any) => { try { return test(n) } catch (error) { return false } }
+}
+
 export function findAllIn(node: any, test: (n: any) => boolean = () => true): any[] {
   if (!node || typeof node.findAll !== 'function') return []
+  test = safeTest(test)
   try { return node.findAll(test) } catch (error) { /* a layer Figma has lost: walk around it */ }
   const out: any[] = []
   const walk = (at: any) => {
@@ -574,7 +583,7 @@ export function findAllIn(node: any, test: (n: any) => boolean = () => true): an
 /** The first layer inside `node` that passes `test`, past any layer Figma has lost. */
 export function findOneIn(node: any, test: (n: any) => boolean): any {
   if (!node || typeof node.findOne !== 'function') return null
-  try { return node.findOne(test) } catch (error) { return findAllIn(node, test)[0] || null }
+  try { return node.findOne(safeTest(test)) } catch (error) { return findAllIn(node, test)[0] || null }
 }
 
 export function pairCopy(original: any, copy: any): void {
@@ -733,11 +742,27 @@ function checkFilters(filters: Filters, nodes: any[]): void {
 const ALL_TYPES = ['FRAME', 'GROUP', 'SECTION', 'SLOT', 'TEXT', 'INSTANCE', 'COMPONENT', 'COMPONENT_SET', 'RECTANGLE', 'ELLIPSE', 'LINE', 'VECTOR', 'POLYGON', 'STAR', 'BOOLEAN_OPERATION', 'SLICE', 'STICKY', 'SHAPE_WITH_TEXT', 'CONNECTOR', 'TABLE', 'MEDIA', 'EMBED', 'LINK_UNFURL', 'WIDGET', 'STAMP', 'HIGHLIGHT', 'WASHI_TAPE', 'CODE_BLOCK']
 
 function layersIn(root: any, types: string[] | null): any[] {
+  let found: any[] | null = null
   if ('findAllWithCriteria' in root) {
     // Figma's fast search by type; a layer it has lost inside makes it throw, and then the walk that skips it.
-    try { return root.findAllWithCriteria({ types: types ?? ALL_TYPES }) } catch (error) { /* walked below */ }
+    try { found = root.findAllWithCriteria({ types: types ?? ALL_TYPES }) } catch (error) { /* walked below */ }
   }
-  return types ? findAllIn(root, (n: any) => types.includes(n.type)) : findAllIn(root)
+  found ??= types ? findAllIn(root, (n: any) => types.includes(n.type)) : findAllIn(root)
+  // A slot's layers: Figma's search gives stand-ins for them, with other ids ("I<shell>;<slot>;…"),
+  // not the layers the outline lists and scripts name. The slot's own children are the real ones.
+  let slots: any[] = []
+  try { slots = 'findAllWithCriteria' in root ? root.findAllWithCriteria({ types: ['SLOT'] }) : findAllIn(root, (n: any) => n.type === 'SLOT') } catch (error) { slots = [] }
+  if (!slots.length) return found
+  const standIn = (n: any) => slots.some((slot) => typeof n.id === 'string' && n.id.startsWith(`${slot.id};`))
+  const out = found.filter((n) => !standIn(n))
+  for (const slot of slots) {
+    if (standIn(slot)) continue
+    for (const child of childrenOf(slot)) {
+      if (!types || types.includes(child.type)) out.push(child)
+      out.push(...layersIn(child, types))
+    }
+  }
+  return out
 }
 
 /** Layers of a kind in (and including) the roots, passing the filters, in document order. */
@@ -776,6 +801,50 @@ function pageOf(node: any): any {
 }
 
 /** (kind, filters) from a method's arguments: (kind), (filters), (kind, filters), or nothing. */
+/** Why an id found nothing, and what to do: ids change when a layer is rebuilt. */
+const GONE_HINT = 'It isn\'t in the file any more, or not inside this layer. Read the outline again for its id, or find it by name.'
+
+/** The layers an outline showed, by id: their names, to find one again if its id stops working. */
+const SHOWN = new Map<string, string>()
+function seen(node: any): void {
+  try { if (SHOWN.size > 20000) SHOWN.clear(); SHOWN.set(node.id, node.name) } catch (error) { /* a lost layer */ }
+}
+
+/** Whether `node` is `root` or inside it, walking up as far as Figma can. */
+function inside(node: any, root: any): boolean {
+  try { for (let n = node; n; n = n.parent) if (n === root || n.id === root.id) return true } catch (error) { /* can't walk up */ }
+  return false
+}
+
+/**
+ * The layer an id names, inside `roots` (or anywhere, with none): found in them; else Figma's own
+ * lookup (a slot's layers, which its search shows under other ids); else, when the id is gone, the
+ * one layer there with the name the outline showed for it (said in the log). Null when none or
+ * several: then the caller fails with what's there.
+ */
+async function resolveId(s: Scope, id: string, roots: any[]): Promise<any> {
+  for (const root of roots) {
+    if (root.id === id || ORIGIN.get(root.id) === id) return root
+    const found = findOneIn(root, (n: any) => ORIGIN.get(n.id) === id || n.id === id)
+    if (found) return found
+  }
+  let node: any = null
+  try { node = await figma.getNodeByIdAsync(id) } catch (error) { node = null }
+  if (node && alive(node) && !s.isRemoved(node) && (!roots.length || roots.some((root) => inside(node, root)))) return node
+  const name = SHOWN.get(id)
+  if (!name) return null
+  const named = (roots.length ? roots : [figma.currentPage]).flatMap((root) => layersIn(root, null)).filter((n) => { try { return n.name === name && !s.isRemoved(n) } catch (error) { return false } })
+  if (named.length !== 1) return null
+  s.warnings.push(`#${id} wasn't there any more: used #${named[0].id} "${name}", the one layer with its name`)
+  return named[0]
+}
+
+/** What's in `roots` to name in a failure: their top layers, a few. */
+function layersHere(roots: any[]): string {
+  const names = roots.flatMap((root) => childrenOf(root)).slice(0, 8).map((n: any) => { try { return `#${n.id} "${n.name}"` } catch (error) { return '' } }).filter(Boolean)
+  return names.length ? ` Layers here: ${names.join(', ')}.` : ''
+}
+
 function spec(kind?: string | Filters, filters?: Filters): [string, Filters] {
   if (kind && typeof kind === 'object') return ['any', kind as Filters]
   // An id stands in for a kind: .find('#12:58') (in a copy, the original's ids find the copy's layers).
@@ -960,9 +1029,26 @@ export function takeFontNotes(): string[] {
 }
 
 /** Every font a text layer (or the text inside a layer) uses, loaded; one Figma can't load is swapped for Inter. */
+/** Whether a layer is still in the file: Figma throws on reading one it has replaced. */
+function alive(node: any): boolean {
+  try { return !node.removed } catch (error) { return false }
+}
+
+/**
+ * A layer's place among its parent's children. A layer that isn't among them any more (rebuilt
+ * since it was found) stops the script with what to do, rather than an insert at -1.
+ */
+function placeOf(node: any): number {
+  const index = alive(node) && node.parent ? node.parent.children.indexOf(node) : -1
+  if (index < 0) fail(`#${alive(node) ? node.id : '?'} isn't where it was found`, GONE_HINT)
+  return index
+}
+
 export async function loadFontsIn(node: any): Promise<void> {
   const texts = node.type === 'TEXT' ? [node] : findAllIn(node, (n: any) => n.type === 'TEXT')
   for (const t of texts) {
+    // A layer Figma has replaced since it was found (an instance rebuilt by a property change) has no font to load.
+    if (!alive(t)) continue
     if (t.fontName !== figma.mixed) {
       const font = await fontOrFallback(t.fontName)
       if (font !== t.fontName) t.fontName = font
@@ -1307,8 +1393,16 @@ export class Figuery {
   /** Layers inside these (not these themselves), of a kind and passing the filters. */
   find(kind?: string | Filters, filters?: Filters): Figuery {
     const [k, f] = spec(kind, filters)
-    return this.pushStack((nodes) => {
+    return this.pushStack(async (nodes) => {
       const out = search(nodes, k, f, false).filter((n) => !this._scope.isRemoved(n))
+      // An id names one layer: Figma's own lookup, or its name, finds it when the search can't.
+      if (!out.length && f.id && nodes.length) {
+        const node = await resolveId(this._scope, String(f.id), nodes)
+        const { id: _id, ...rest } = f
+        if (node && node !== nodes[0] && test(node, k, rest)) out.push(node)
+        // One that isn't there stops the script here, not at a later step on nothing.
+        else fail(`no layer #${f.id} inside ${ids(nodes)}`, GONE_HINT + layersHere(nodes))
+      }
       if (!out.length) this._scope.warnings.push(`.find(${describeSpec(k, f)}) matched nothing`)
       return out
     }, k)
@@ -1349,6 +1443,7 @@ export class Figuery {
       }
       const walk = async (node: any, d: number) => {
         lines.push(`${'  '.repeat(d)}${await describe(node)}`)
+        seen(node)
         if (d >= depth || !('children' in node)) return
         if (node.type === 'INSTANCE' && !hasSlot(node)) return words(node, d)
         // An instance's insides are its component's (its props say what's set), but for its
@@ -1959,8 +2054,8 @@ export class Figuery {
   /** Puts content inside, at the end. Content: markup (built), a collection, layers. With several targets, later ones get copies. */
   append(content: Content): Figuery { return this._insert('append', content, (target, node) => target.appendChild(node), (t) => t) }
   prepend(content: Content): Figuery { return this._insert('prepend', content, (target, node, k) => target.insertChild(k, node), (t) => t) }
-  before(content: Content): Figuery { return this._insert('before', content, (target, node) => target.parent.insertChild(target.parent.children.indexOf(target), node), (t) => t.parent) }
-  after(content: Content): Figuery { return this._insert('after', content, (target, node, k) => target.parent.insertChild(target.parent.children.indexOf(target) + 1 + k, node), (t) => t.parent) }
+  before(content: Content): Figuery { return this._insert('before', content, (target, node) => target.parent.insertChild(placeOf(target), node), (t) => t.parent) }
+  after(content: Content): Figuery { return this._insert('after', content, (target, node, k) => target.parent.insertChild(placeOf(target) + 1 + k, node), (t) => t.parent) }
   /** Moves (or builds) these layers into a target: .appendTo('#12:40'). */
   appendTo(target: Content): Figuery { return this._insertInto('appendTo', target, (t, node) => t.appendChild(node)) }
   prependTo(target: Content): Figuery { return this._insertInto('prependTo', target, (t, node, k) => t.insertChild(k, node)) }
@@ -2071,7 +2166,7 @@ export class Figuery {
       const out: any[] = []
       for (const node of nodes) {
         const parent = node.parent
-        const index = parent.children.indexOf(node)
+        const index = placeOf(node)
         let frame: any
         if (typeof wrapper === 'string') [frame] = await resolveInput(s, wrapper, undefined, parent)
         else {
@@ -2375,6 +2470,39 @@ function setProps(s: Scope, node: any, change: Record<string, unknown>): void {
 
 /** Properties by readable name (and "Nested/Prop" for an instance inside), values converted to what each type takes. */
 async function setReadableProps(s: Scope, node: any, values: Record<string, unknown>): Promise<void> {
+  // Variants first, on their own: switching one replaces the layers inside the instance, so its
+  // texts and booleans are then set (and their fonts loaded) on the new layers, not the old ones.
+  const variants: Record<string, unknown> = {}
+  const rest: Record<string, unknown> = {}
+  for (const name of Object.keys(values)) {
+    const found = propOf(node, name)
+    if (found && found.owner === node && found.type === 'VARIANT') variants[name] = values[name]
+    else rest[name] = values[name]
+  }
+  if (Object.keys(variants).length && Object.keys(rest).length) {
+    await setReadablePropsNow(s, node, variants)
+    return setReadablePropsNow(s, node, rest)
+  }
+  return setReadablePropsNow(s, node, values)
+}
+
+/** A property by readable name ("Nested/Prop" for an instance inside), without failing: its owner, key and type. */
+function propOf(node: any, name: string): { owner: any; key: string; type: string } | null {
+  let owner = node
+  const slash = name.lastIndexOf('/')
+  const prop = slash > 0 ? name.slice(slash + 1) : name
+  if (slash > 0) {
+    for (const part of name.slice(0, slash).split('/')) {
+      owner = findOneIn(owner, (n: any) => n.type === 'INSTANCE' && (n.name === part || slug(n.name) === slug(part)))
+      if (!owner) return null
+    }
+  }
+  const props = propsOf(owner)
+  const key = Object.keys(props).find((k) => k === prop) || Object.keys(props).find((k) => readable(k) === prop) || Object.keys(props).find((k) => slug(readable(k)) === slug(prop))
+  return key ? { owner, key, type: props[key].type } : null
+}
+
+async function setReadablePropsNow(s: Scope, node: any, values: Record<string, unknown>): Promise<void> {
   const change: Record<string, unknown> = {}
   for (const name of Object.keys(values)) {
     let owner = node
@@ -2983,19 +3111,17 @@ async function resolveInput(s: Scope, input: unknown, filters?: Filters, parent:
   // Ids: straight to them (inside the scope first, where a copy's layers stand for the original's).
   if (text.startsWith('#')) {
     const out: any[] = []
+    const missing: string[] = []
     const roots = await scopeRoots(s, 'any', within)
     for (const raw of text.split(',').map((x) => x.trim())) {
       const id = raw.replace(/^#/, '')
       if (!ID.test(id)) fail(`"${raw}" isn't a layer id`, "Ids look like #12:34. Find by name with $('any', { name: '…' }).")
-      let node: any = null
-      for (const root of roots) {
-        if (root.id === id || ORIGIN.get(root.id) === id) node = root
-        node = node || findOneIn(root, (n: any) => ORIGIN.get(n.id) === id || n.id === id)
-        if (node) break
-      }
-      if (!node && within === undefined) { try { node = await figma.getNodeByIdAsync(id) } catch (error) { node = null } }
-      if (node && !s.isRemoved(node) && test(node, 'any', f)) out.push(node)
+      const node = await resolveId(s, id, within === undefined ? [] : roots)
+      if (node && test(node, 'any', f)) out.push(node)
+      else if (!node) missing.push(raw)
     }
+    // An id names one layer: one that isn't there stops the script here, not at a later step on nothing.
+    if (missing.length) fail(`no layer ${missing.join(', ')}`, GONE_HINT + layersHere(roots))
     if (!out.length) s.warnings.push(`$("${text}") matched nothing`)
     return out
   }
@@ -3137,8 +3263,11 @@ export function figuery(options: FigueryOptions = {}): FigueryStatic {
     const attrs: Record<string, string> = { name, w: '390', fill: '#ffffff' }
     for (const key of Object.keys(opts)) attrs[key] = String(opts[key])
     const frame = await buildMarkup(s, { type: 'col', attrs, children: [], text: '' }, null)
-    frame.x = others.length ? Math.max(...others.map((n: any) => n.x + n.width)) + 120 : 0
-    frame.y = others.length ? Math.min(...others.map((n: any) => n.y)) : 0
+    // Beside the selected screen, where the designer is looking (it comes after it); else right of everything.
+    const selected = (figma.currentPage.selection || []).map((n: any) => { let top = n; while (top.parent && top.parent.type !== 'PAGE') top = top.parent; return top }).find((n: any) => n !== frame && 'width' in n)
+    const row = selected ? others.filter((n: any) => n !== frame && n.y < selected.y + selected.height && n.y + n.height > selected.y && n.x >= selected.x) : []
+    frame.x = selected ? Math.max(...[selected, ...row].map((n: any) => n.x + n.width)) + 120 : others.length ? Math.max(...others.map((n: any) => n.x + n.width)) + 120 : 0
+    frame.y = selected ? selected.y : others.length ? Math.min(...others.map((n: any) => n.y)) : 0
     if (content) for (const built of await resolveInput(s, content, undefined, frame)) applyPending(built, frame)
     s.note(`screen "${name}" → #${frame.id}`)
     return [frame]
