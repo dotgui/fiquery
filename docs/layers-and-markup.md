@@ -154,6 +154,24 @@ const $ = fiquery({
 
 Popover, where fiquery started, plugs in its `.gui` design-file importer here, so markup comes out bound to the design system's variables and styles as well as its components.
 
+## Markup and .gui
+
+`.gui` is a markup format for interface designs: a `.gui` file is a package holding `design.guix` (XML under a `<gui>` root), a preview image and its assets. fiquery's markup borrows its layout vocabulary, so the two read the same:
+
+| In both | Means |
+|---|---|
+| `<col>`, `<row>` | auto layout, vertical or horizontal, hugging its contents unless given `w`/`h` |
+| `<frame>`, `<rect>`, `<ellipse>`, `<img>` | the same layers |
+| `<text value="…">` | a text layer |
+| `<instance component="…">` | an instance of a component |
+| `w`, `h` (`fill`, `hug` or a number), `p`, `gap`, `align`, `fill`, `radius` | size, padding, spacing, alignment, fill and corners |
+
+That means:
+
+- **A model that writes `.gui` already writes fiquery markup.** The tags and attributes above are all it needs for `.append()`, `.overlay()` and `$.screen()`.
+- **fiquery adds your components as tags.** `<Button Style="Primary">Pay</Button>` is an instance of the file's own Button, which `.gui` spells `<instance>`.
+- **Whole `.gui` files need an importer.** The built-in builder covers layout, text, shapes and instances. It doesn't read the `<gui>` root, tokens and modes, `<grid>`, `<segment>` text or packaged assets. Give fiquery a `.gui` importer as its `builder` (above) and markup comes out bound to the file's variables and styles, as Popover does.
+
 ## Recipes
 
 **A toast on a copy of a screen:**

@@ -58,6 +58,150 @@ Thirteen everyday changes, written once in the Plugin API (carefully, with every
 - How these numbers are counted (lines and tokens exclude comments; tokens use `o200k_base`): [docs/measurements.md](docs/measurements.md)
 - To regenerate them: `npm run measure`
 
+## More before and after
+
+A few more of the thirteen. Each pair is tested to end in the same state.
+
+### Bind every hard-coded brand purple to the color/primary variable
+
+Paints are read-only, and binding a variable returns a new paint you have to put back. `.bind` rebuilds them for you.
+
+<table>
+<tr><th>Figma Plugin API</th><th>fiquery</th></tr>
+<tr>
+<td valign="top">
+
+```js
+const primary = (await figma.variables.getLocalVariablesAsync('COLOR')).find((v) => v.name === 'color/primary')
+if (!primary) throw new Error('no variable color/primary')
+const to255 = (x) => Math.round(x * 255)
+const isBrand = (p) => p.type === 'SOLID' && to255(p.color.r) === 0x6c && to255(p.color.g) === 0x5c && to255(p.color.b) === 0xe7
+for (const node of [screen, ...screen.findAll()]) {
+  if (!('fills' in node) || node.fills === figma.mixed || !node.fills.some(isBrand)) continue
+  // Paints are read-only, and binding returns a new paint: rebuild the list and reassign it.
+  node.fills = node.fills.map((p) => (isBrand(p) ? figma.variables.setBoundVariableForPaint(p, 'color', primary) : p))
+}
+```
+
+</td>
+<td valign="top">
+
+```js
+$('any', { fill: '#6c5ce7' }).bind('fill', 'color/primary')
+```
+
+</td>
+</tr>
+</table>
+
+### Change the checkout button's label
+
+Text properties have keys like `Label#4:0`, and editing the text layer inside an instance does nothing. `.props` takes the readable name.
+
+<table>
+<tr><th>Figma Plugin API</th><th>fiquery</th></tr>
+<tr>
+<td valign="top">
+
+```js
+const button = await figma.getNodeByIdAsync('12:58')
+// The label is a component property: its key is "Label#<id>", and editing the text layer directly is ignored.
+const key = Object.keys(button.componentProperties).find((k) => k.replace(/#[^#]*$/, '') === 'Label')
+if (!key) throw new Error(`no property Label (it has: ${Object.keys(button.componentProperties).join(', ')})`)
+button.setProperties({ [key]: 'Pay now' })
+```
+
+</td>
+<td valign="top">
+
+```js
+$('#12:58').props({ Label: 'Pay now' })
+```
+
+</td>
+</tr>
+</table>
+
+### Turn the footer into a component with a Disabled variant
+
+`combineAsVariants` stacks every variant at 0,0. `.addVariants` lays them out and fits the set around them.
+
+<table>
+<tr><th>Figma Plugin API</th><th>fiquery</th></tr>
+<tr>
+<td valign="top">
+
+```js
+const footer = await figma.getNodeByIdAsync('12:40')
+const base = figma.createComponentFromNode(footer)
+base.name = 'State=Default'
+const disabled = base.clone()
+disabled.name = 'State=Disabled'
+for (const inst of disabled.findAllWithCriteria({ types: ['INSTANCE'] })) {
+  const main = await inst.getMainComponentAsync()
+  const set = main.parent && main.parent.type === 'COMPONENT_SET' ? main.parent : main
+  if (set.name === 'Button') inst.setProperties({ State: 'Disabled' })
+}
+const parent = base.parent
+const set = figma.combineAsVariants([base, disabled], parent, parent.children.indexOf(base))
+set.name = 'Footer'
+// combineAsVariants piles the variants at 0,0: lay them out, then fit the set around them.
+let x = 40
+for (const v of set.children) { v.x = x; v.y = 40; x += v.width + 40 }
+set.resizeWithoutConstraints(x, Math.max(...set.children.map((v) => v.height)) + 80)
+```
+
+</td>
+<td valign="top">
+
+```js
+$('#12:40').toComponent('Footer').addVariants({
+  'State=Default': null,
+  'State=Disabled': (v) => v.find('instance', { of: 'Button' }).props({ State: 'Disabled' }),
+})
+```
+
+</td>
+</tr>
+</table>
+
+### Design-system audit: every frame in the file that was detached from Button
+
+A detached frame only remembers its component's id, which you look up one at a time across every page. `detachedFrom` does that for you.
+
+<table>
+<tr><th>Figma Plugin API</th><th>fiquery</th></tr>
+<tr>
+<td valign="top">
+
+```js
+await figma.loadAllPagesAsync()
+const found = []
+for (const page of figma.root.children) {
+  for (const frame of page.findAllWithCriteria({ types: ['FRAME'] })) {
+    const info = frame.detachedInfo
+    if (!info || info.type !== 'local') continue
+    const main = await figma.getNodeByIdAsync(info.componentId)
+    const set = main && main.parent && main.parent.type === 'COMPONENT_SET' ? main.parent : main
+    if (set && set.name === 'Button') found.push(frame.id)
+  }
+}
+return found
+```
+
+</td>
+<td valign="top">
+
+```js
+return $('frame', { detachedFrom: 'Button', within: 'file' }).ids()
+```
+
+</td>
+</tr>
+</table>
+
+All thirteen, with line and token counts: [docs/side-by-side.md](docs/side-by-side.md).
+
 ## A taste
 
 ```js
@@ -91,6 +235,19 @@ $.screen('Checkout', `
 ```
 
 These are real instances of your design system's components, not drawings of them. Writing the same thing in the Plugin API takes about 40 lines (see [task 13](docs/side-by-side.md#sketch-a-new-checkout-screen-from-the-files-own-components)). More in [Adding layers and markup](docs/layers-and-markup.md).
+
+### The markup speaks .gui
+
+fiquery's markup uses the layout vocabulary of [`.gui`](docs/layers-and-markup.md#markup-and-gui), a markup format for interface designs: `<col>`, `<row>`, `<text value="…">`, `<instance>`, `<img>`, and the short attributes `w`, `h`, `p`, `gap`, `align`, `fill` and `radius`. A model that already writes `.gui` screens can write fiquery markup without learning anything new, and a full `.gui` importer (with tokens, modes and assets) can plug in through the `builder` option:
+
+```js
+$.screen('Login', `
+  <col gap="16" p="24" w="fill">
+    <text value="Welcome back" font-size="24" font-weight="700"/>
+    <Input label="Email" w="fill"/>
+    <Button Style="Primary" w="fill">Sign in</Button>
+  </col>`)
+```
 
 ## Use it from Claude Code
 
