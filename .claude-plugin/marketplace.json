@@ -1,11 +1,11 @@
 {
-  "name": "figuery",
+  "name": "fiquery",
   "owner": { "name": "Jinson Johny" },
   "plugins": [
     {
-      "name": "figuery",
+      "name": "fiquery",
       "source": "./claude-plugin",
-      "description": "Edit and sketch Figma designs from Claude Code with figuery (jQuery for Figma)."
+      "description": "Edit and sketch Figma designs from Claude Code with fiquery (jQuery for Figma)."
     }
   ]
 }

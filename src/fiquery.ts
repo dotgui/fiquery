@@ -1,7 +1,7 @@
-// figuery: jQuery for Figma (README.md). It runs in a plugin's main thread
+// fiquery: jQuery for Figma (README.md). It runs in a plugin's main thread
 // and needs nothing but the `figma` global:
 //
-//   const $ = figuery()
+//   const $ = fiquery()
 //   $('instance', { of: 'Button' }).props({ State: 'Disabled', Label: 'Pay' })
 //   $('text', { text: '*Total*' }).set({ fontWeight: 700, color: '$color/primary' })
 //   $('#12:34').duplicate('Checkout / Paid').find('#12:40').hide()
@@ -24,7 +24,7 @@
 
 declare const figma: any
 
-export class FigueryError extends Error {
+export class FiqueryError extends Error {
   hint: string
   constructor(message: string, hint = '') {
     super(message)
@@ -32,7 +32,7 @@ export class FigueryError extends Error {
   }
 }
 
-const fail = (message: string, hint = ''): never => { throw new FigueryError(message, hint) }
+const fail = (message: string, hint = ''): never => { throw new FiqueryError(message, hint) }
 
 // ── Colours, paints, effects ──
 
@@ -1156,7 +1156,7 @@ const ALIGN: Record<string, string> = { start: 'MIN', top: 'MIN', left: 'MIN', '
 
 // ── The scope: one script's queue, its journal (for rollback) and what it made ──
 
-export interface FigueryOptions {
+export interface FiqueryOptions {
   /** Where selectors look: a layer (a screen, say). The current page otherwise. */
   root?: any
   /** Record every change so `$.rollback()` can undo it (removals wait for `$.commit()`). */
@@ -1170,7 +1170,7 @@ interface Frame { tail: Promise<unknown> }
 class Scope {
   root: any
   atomic: boolean
-  builder: FigueryOptions['builder']
+  builder: FiqueryOptions['builder']
   frames: Frame[] = [{ tail: Promise.resolve() }]
   pending: Promise<unknown>[] = []
   error: any = null
@@ -1181,7 +1181,7 @@ class Scope {
   log: string[] = []
   warnings: string[] = []
 
-  constructor(options: FigueryOptions) {
+  constructor(options: FiqueryOptions) {
     this.root = options.root || null
     this.atomic = !!options.atomic
     this.builder = options.builder
@@ -1269,17 +1269,17 @@ class Scope {
 
 // ── The collection ──
 
-type Content = string | any | any[] | Figuery | ((i: number, node: any) => any)
+type Content = string | any | any[] | Fiquery | ((i: number, node: any) => any)
 
 const ids = (nodes: any[]) => nodes.map((n) => `#${n.id}`).join(' ')
 
-export class Figuery {
+export class Fiquery {
   _scope: Scope
   _p: Promise<any[]>
-  _prev: Figuery | null
+  _prev: Fiquery | null
   _label: string
 
-  constructor(scope: Scope, promise: Promise<any[]>, prev: Figuery | null, label = '') {
+  constructor(scope: Scope, promise: Promise<any[]>, prev: Fiquery | null, label = '') {
     this._scope = scope
     this._p = promise
     this._prev = prev
@@ -1294,18 +1294,18 @@ export class Figuery {
   // Helpers for methods (and for $.fn plugins).
 
   /** A new collection from these layers (traversal). */
-  pushStack(fn: (nodes: any[]) => any[] | Promise<any[]>, label = ''): Figuery {
+  pushStack(fn: (nodes: any[]) => any[] | Promise<any[]>, label = ''): Fiquery {
     const s = this._scope
-    return new Figuery(s, s.enqueue(async () => {
+    return new Fiquery(s, s.enqueue(async () => {
       const out = await fn(await this._p)
       return out.filter((n, i) => n && out.indexOf(n) === i && !s.isRemoved(n))
     }), this, label)
   }
 
   /** Does something to each layer and keeps the collection (setters). */
-  each(fn: (this: any, i: number, node: any) => any): Figuery {
+  each(fn: (this: any, i: number, node: any) => any): Fiquery {
     const s = this._scope
-    return new Figuery(s, s.enqueue(async () => {
+    return new Fiquery(s, s.enqueue(async () => {
       const nodes = await this._p
       for (let i = 0; i < nodes.length; i++) {
         if ((await s.call(fn, nodes[i], [i, nodes[i]])) === false) break
@@ -1315,9 +1315,9 @@ export class Figuery {
   }
 
   /** Internal setters: like each, without the callback frame. */
-  _apply(op: string, fn: (node: any, i: number) => Promise<void> | void): Figuery {
+  _apply(op: string, fn: (node: any, i: number) => Promise<void> | void): Fiquery {
     const s = this._scope
-    return new Figuery(s, s.enqueue(async () => {
+    return new Fiquery(s, s.enqueue(async () => {
       const nodes = await this._p
       for (let i = 0; i < nodes.length; i++) await fn(nodes[i], i)
       if (nodes.length) s.note(`${op} ${ids(nodes.slice(0, 8))}${nodes.length > 8 ? ` +${nodes.length - 8}` : ''}`)
@@ -1337,7 +1337,7 @@ export class Figuery {
 
   /** Layers from content: a collection, a layer, layers, markup (built), or a function per target. */
   async _content(content: Content, parent: any | null, i: number, node: any): Promise<any[]> {
-    if (typeof content === 'function' && !(content instanceof Figuery)) return this._content(await this._scope.call(content as Function, node, [i, node]), parent, i, node)
+    if (typeof content === 'function' && !(content instanceof Fiquery)) return this._content(await this._scope.call(content as Function, node, [i, node]), parent, i, node)
     return resolveInput(this._scope, content, undefined, parent)
   }
 
@@ -1350,12 +1350,12 @@ export class Figuery {
   map<T>(fn: (this: any, i: number, node: any) => T): Promise<T[]> {
     return this._read(async (nodes) => { const out: T[] = []; for (let i = 0; i < nodes.length; i++) out.push(await this._scope.call(fn, nodes[i], [i, nodes[i]])); return out })
   }
-  eq(i: number): Figuery { return this.pushStack((nodes) => [nodes[i < 0 ? nodes.length + i : i]]) }
-  first(): Figuery { return this.eq(0) }
-  last(): Figuery { return this.eq(-1) }
-  slice(start: number, end?: number): Figuery { return this.pushStack((nodes) => nodes.slice(start, end)) }
+  eq(i: number): Fiquery { return this.pushStack((nodes) => [nodes[i < 0 ? nodes.length + i : i]]) }
+  first(): Fiquery { return this.eq(0) }
+  last(): Fiquery { return this.eq(-1) }
+  slice(start: number, end?: number): Fiquery { return this.pushStack((nodes) => nodes.slice(start, end)) }
   /** Keeps the layers that are of a kind and pass the filters (or a test function). */
-  filter(kind: string | Filters | ((this: any, i: number, node: any) => any), filters?: Filters): Figuery {
+  filter(kind: string | Filters | ((this: any, i: number, node: any) => any), filters?: Filters): Fiquery {
     return this.pushStack(async (nodes) => {
       const out: any[] = []
       for (let i = 0; i < nodes.length; i++) if (await this._keeps(nodes[i], i, kind, filters)) out.push(nodes[i])
@@ -1363,7 +1363,7 @@ export class Figuery {
     })
   }
   /** Drops the layers that are of a kind and pass the filters (or a test function). */
-  not(kind: string | Filters | ((this: any, i: number, node: any) => any), filters?: Filters): Figuery {
+  not(kind: string | Filters | ((this: any, i: number, node: any) => any), filters?: Filters): Fiquery {
     return this.pushStack(async (nodes) => {
       const out: any[] = []
       for (let i = 0; i < nodes.length; i++) if (!(await this._keeps(nodes[i], i, kind, filters))) out.push(nodes[i])
@@ -1376,7 +1376,7 @@ export class Figuery {
     return test(node, k, f)
   }
   /** Keeps the layers with a match inside them. */
-  has(kind: string | Filters, filters?: Filters): Figuery {
+  has(kind: string | Filters, filters?: Filters): Fiquery {
     const [k, f] = spec(kind, filters)
     return this.pushStack((nodes) => nodes.filter((n) => findAllIn(n, (m: any) => test(m, k, f)).length > 0))
   }
@@ -1384,14 +1384,14 @@ export class Figuery {
     const [k, f] = spec(kind, filters)
     return this._read((nodes) => nodes.some((n) => test(n, k, f)))
   }
-  add(more: Content): Figuery { return this.pushStack(async (nodes) => [...nodes, ...(await resolveInput(this._scope, more))]) }
-  end(): Figuery { return this._prev || new Figuery(this._scope, this._scope.enqueue(() => []), null) }
-  addBack(): Figuery { const prev = this._prev; return this.pushStack(async (nodes) => [...(prev ? await prev._p : []), ...nodes]) }
+  add(more: Content): Fiquery { return this.pushStack(async (nodes) => [...nodes, ...(await resolveInput(this._scope, more))]) }
+  end(): Fiquery { return this._prev || new Fiquery(this._scope, this._scope.enqueue(() => []), null) }
+  addBack(): Fiquery { const prev = this._prev; return this.pushStack(async (nodes) => [...(prev ? await prev._p : []), ...nodes]) }
 
   // ── Traversal: each takes (kind?, filters?) ──
 
   /** Layers inside these (not these themselves), of a kind and passing the filters. */
-  find(kind?: string | Filters, filters?: Filters): Figuery {
+  find(kind?: string | Filters, filters?: Filters): Fiquery {
     const [k, f] = spec(kind, filters)
     return this.pushStack(async (nodes) => {
       const out = search(nodes, k, f, false).filter((n) => !this._scope.isRemoved(n))
@@ -1407,26 +1407,26 @@ export class Figuery {
       return out
     }, k)
   }
-  children(kind?: string | Filters, filters?: Filters): Figuery { const [k, f] = spec(kind, filters); return this.pushStack((nodes) => nodes.flatMap((n) => (n.children || []).filter((c: any) => test(c, k, f)))) }
-  parent(kind?: string | Filters, filters?: Filters): Figuery { const [k, f] = spec(kind, filters); return this.pushStack((nodes) => nodes.map(parentOf).filter((p) => p && p.type !== 'DOCUMENT' && test(p, k, f))) }
-  parents(kind?: string | Filters, filters?: Filters): Figuery {
+  children(kind?: string | Filters, filters?: Filters): Fiquery { const [k, f] = spec(kind, filters); return this.pushStack((nodes) => nodes.flatMap((n) => (n.children || []).filter((c: any) => test(c, k, f)))) }
+  parent(kind?: string | Filters, filters?: Filters): Fiquery { const [k, f] = spec(kind, filters); return this.pushStack((nodes) => nodes.map(parentOf).filter((p) => p && p.type !== 'DOCUMENT' && test(p, k, f))) }
+  parents(kind?: string | Filters, filters?: Filters): Fiquery {
     const [k, f] = spec(kind, filters)
     return this.pushStack((nodes) => nodes.flatMap((n) => { const out: any[] = []; for (let p = n.parent; p && p.type !== 'DOCUMENT'; p = p.parent) if (test(p, k, f)) out.push(p); return out }))
   }
   /** The nearest of a kind: the layer itself, or the first parent up. */
-  closest(kind: string | Filters, filters?: Filters): Figuery {
+  closest(kind: string | Filters, filters?: Filters): Fiquery {
     const [k, f] = spec(kind, filters)
     return this.pushStack((nodes) => nodes.map((n) => { for (let p = n; p && p.type !== 'DOCUMENT'; p = parentOf(p)) if (test(p, k, f)) return p; return null }).filter(Boolean))
   }
-  siblings(kind?: string | Filters, filters?: Filters): Figuery { const [k, f] = spec(kind, filters); return this.pushStack((nodes) => nodes.flatMap((n) => (n.parent ? n.parent.children : []).filter((c: any) => c !== n && test(c, k, f)))) }
-  next(kind?: string | Filters, filters?: Filters): Figuery { const [k, f] = spec(kind, filters); return this.pushStack((nodes) => nodes.map((n) => n.parent && n.parent.children[n.parent.children.indexOf(n) + 1]).filter((n) => n && test(n, k, f))) }
-  prev(kind?: string | Filters, filters?: Filters): Figuery { const [k, f] = spec(kind, filters); return this.pushStack((nodes) => nodes.map((n) => n.parent && n.parent.children[n.parent.children.indexOf(n) - 1]).filter((n) => n && test(n, k, f))) }
-  nextAll(kind?: string | Filters, filters?: Filters): Figuery { const [k, f] = spec(kind, filters); return this.pushStack((nodes) => nodes.flatMap((n) => (n.parent ? n.parent.children.slice(n.parent.children.indexOf(n) + 1) : []).filter((c: any) => test(c, k, f)))) }
-  prevAll(kind?: string | Filters, filters?: Filters): Figuery { const [k, f] = spec(kind, filters); return this.pushStack((nodes) => nodes.flatMap((n) => (n.parent ? n.parent.children.slice(0, n.parent.children.indexOf(n)).reverse() : []).filter((c: any) => test(c, k, f)))) }
+  siblings(kind?: string | Filters, filters?: Filters): Fiquery { const [k, f] = spec(kind, filters); return this.pushStack((nodes) => nodes.flatMap((n) => (n.parent ? n.parent.children : []).filter((c: any) => c !== n && test(c, k, f)))) }
+  next(kind?: string | Filters, filters?: Filters): Fiquery { const [k, f] = spec(kind, filters); return this.pushStack((nodes) => nodes.map((n) => n.parent && n.parent.children[n.parent.children.indexOf(n) + 1]).filter((n) => n && test(n, k, f))) }
+  prev(kind?: string | Filters, filters?: Filters): Fiquery { const [k, f] = spec(kind, filters); return this.pushStack((nodes) => nodes.map((n) => n.parent && n.parent.children[n.parent.children.indexOf(n) - 1]).filter((n) => n && test(n, k, f))) }
+  nextAll(kind?: string | Filters, filters?: Filters): Fiquery { const [k, f] = spec(kind, filters); return this.pushStack((nodes) => nodes.flatMap((n) => (n.parent ? n.parent.children.slice(n.parent.children.indexOf(n) + 1) : []).filter((c: any) => test(c, k, f)))) }
+  prevAll(kind?: string | Filters, filters?: Filters): Fiquery { const [k, f] = spec(kind, filters); return this.pushStack((nodes) => nodes.flatMap((n) => (n.parent ? n.parent.children.slice(0, n.parent.children.indexOf(n)).reverse() : []).filter((c: any) => test(c, k, f)))) }
   index(): Promise<number> { return this._read((nodes) => (nodes[0] && nodes[0].parent ? nodes[0].parent.children.indexOf(nodes[0]) : -1)) }
   /** The layers' names, each once. */
   names(): Promise<string[]> { return this._read((nodes) => [...new Set(nodes.map((n) => n.name))]) }
-  page(): Figuery { return this.pushStack((nodes) => nodes.map(pageOf)) }
+  page(): Fiquery { return this.pushStack((nodes) => nodes.map(pageOf)) }
 
   // ── Reading, for agents ──
 
@@ -1483,7 +1483,7 @@ export class Figuery {
     })
   }
   prop(name: string | Record<string, unknown>, value?: unknown): any { return this.attr(name, value) }
-  removeAttr(name: string): Figuery { return this._apply('removeAttr', (node) => { if (name in node) this._scope.set(node, name, Array.isArray(node[name]) ? [] : null) }) }
+  removeAttr(name: string): Fiquery { return this._apply('removeAttr', (node) => { if (name in node) this._scope.set(node, name, Array.isArray(node[name]) ? [] : null) }) }
 
   /** Plugin data on layers: data('key') reads, data('key', value) writes (values are JSON). */
   data(key: string | Record<string, unknown>, value?: unknown): any {
@@ -1497,7 +1497,7 @@ export class Figuery {
       }
     })
   }
-  removeData(key: string): Figuery { return this.data(key, null) }
+  removeData(key: string): Fiquery { return this.data(key, null) }
 
   name(value?: string | ((i: number, old: string) => string)): any {
     if (value === undefined) return this._read((nodes) => (nodes[0] ? nodes[0].name : undefined))
@@ -1558,9 +1558,9 @@ export class Figuery {
   color(value?: unknown): any { return this.fill(value) }
   opacity(value?: unknown): any { return value === undefined ? this.attr('opacity') : this.set({ opacity: value }) }
   radius(value?: unknown): any { return value === undefined ? this.set('radius') : this.set({ radius: value }) }
-  shadow(value: string | null): Figuery { return this.set({ shadow: value }) }
-  blur(value: number): Figuery { return this.set({ blur: value }) }
-  font(value: { family?: string; weight?: number | string; style?: string; size?: number; italic?: boolean }): Figuery {
+  shadow(value: string | null): Fiquery { return this.set({ shadow: value }) }
+  blur(value: number): Fiquery { return this.set({ blur: value }) }
+  font(value: { family?: string; weight?: number | string; style?: string; size?: number; italic?: boolean }): Fiquery {
     return this.set({ 'font-family': value.family, 'font-weight': value.weight ?? value.style, 'font-size': value.size, 'font-style': value.italic ? 'italic' : undefined })
   }
 
@@ -1582,16 +1582,16 @@ export class Figuery {
   }
 
   /** layout('row' | 'column' | 'none' | 'grid') or layout({ direction, gap, padding, align, justify, wrap }). */
-  layout(value: string | Record<string, unknown>): Figuery {
+  layout(value: string | Record<string, unknown>): Fiquery {
     return this.set(typeof value === 'string' ? { direction: value } : value)
   }
   /** sizing('fill', 'hug'): how a layer sizes in its auto-layout parent (and for frames, around children). */
-  sizing(w?: 'fill' | 'hug' | 'fixed' | number, h?: 'fill' | 'hug' | 'fixed' | number): Figuery {
+  sizing(w?: 'fill' | 'hug' | 'fixed' | number, h?: 'fill' | 'hug' | 'fixed' | number): Fiquery {
     return this.set({ ...(w !== undefined ? { width: w } : {}), ...(h !== undefined ? { height: h } : {}) })
   }
   /** Out of the auto-layout flow (true) or back in (false). */
-  absolute(on = true): Figuery { return this.set({ position: on ? 'absolute' : 'auto' }) }
-  constraints(horizontal: string, vertical?: string): Figuery {
+  absolute(on = true): Fiquery { return this.set({ position: on ? 'absolute' : 'auto' }) }
+  constraints(horizontal: string, vertical?: string): Fiquery {
     const map: Record<string, string> = { left: 'MIN', top: 'MIN', min: 'MIN', right: 'MAX', bottom: 'MAX', max: 'MAX', center: 'CENTER', stretch: 'STRETCH', 'left-right': 'STRETCH', 'top-bottom': 'STRETCH', scale: 'SCALE' }
     return this._apply('constraints', (node) => {
       if (!('constraints' in node)) return
@@ -1599,8 +1599,8 @@ export class Figuery {
     })
   }
 
-  show(): Figuery { return this._apply('show', (node) => this._scope.set(node, 'visible', true)) }
-  hide(): Figuery {
+  show(): Fiquery { return this._apply('show', (node) => this._scope.set(node, 'visible', true)) }
+  hide(): Fiquery {
     // The components this selection was found in (for fitAround, where Figma can't walk up from a layer).
     const owners = async () => {
       for (let q = this._prev; q; q = q._prev) {
@@ -1614,20 +1614,20 @@ export class Figuery {
       await fitAround(this._scope, node, owners)
     })
   }
-  toggle(state?: boolean): Figuery { return this._apply('toggle', (node) => this._scope.set(node, 'visible', state === undefined ? !node.visible : state)) }
-  lock(state = true): Figuery { return this._apply('lock', (node) => this._scope.set(node, 'locked', state)) }
-  unlock(): Figuery { return this.lock(false) }
+  toggle(state?: boolean): Fiquery { return this._apply('toggle', (node) => this._scope.set(node, 'visible', state === undefined ? !node.visible : state)) }
+  lock(state = true): Fiquery { return this._apply('lock', (node) => this._scope.set(node, 'locked', state)) }
+  unlock(): Fiquery { return this.lock(false) }
 
   // ── Tokens and styles ──
 
   /** bind('fill', 'color/primary') or bind({ fill: 'color/primary', gap: 'space/4', padding: 'space/6' }). */
-  bind(field: string | Record<string, string>, variable?: string): Figuery {
+  bind(field: string | Record<string, string>, variable?: string): Fiquery {
     const all = typeof field === 'string' ? { [field]: variable! } : field
     return this._apply('bind', async (node) => {
       for (const key of Object.keys(all)) await bindVariable(this._scope, node, normalKey(key), all[key])
     })
   }
-  unbind(field: string): Figuery {
+  unbind(field: string): Fiquery {
     return this._apply('unbind', (node) => {
       const key = normalKey(field)
       if (key === 'fill' || key === 'stroke') {
@@ -1660,9 +1660,9 @@ export class Figuery {
   }
   textStyle(name?: string): any { return name === undefined ? this._read(async (nodes) => (nodes[0] ? styleName(nodes[0].textStyleId) : '')) : this._apply('textStyle', (node) => applyStyle(this._scope, node, 'TEXT', name)) }
   fillStyle(name?: string): any { return name === undefined ? this._read(async (nodes) => (nodes[0] ? styleName(nodes[0].fillStyleId) : '')) : this._apply('fillStyle', (node) => applyStyle(this._scope, node, 'PAINT', name)) }
-  strokeStyle(name: string): Figuery { return this._apply('strokeStyle', (node) => applyStyle(this._scope, node, 'STROKE', name)) }
+  strokeStyle(name: string): Fiquery { return this._apply('strokeStyle', (node) => applyStyle(this._scope, node, 'STROKE', name)) }
   effectStyle(name?: string): any { return name === undefined ? this._read(async (nodes) => (nodes[0] ? styleName(nodes[0].effectStyleId) : '')) : this._apply('effectStyle', (node) => applyStyle(this._scope, node, 'EFFECT', name)) }
-  gridStyle(name: string): Figuery { return this._apply('gridStyle', (node) => applyStyle(this._scope, node, 'GRID', name)) }
+  gridStyle(name: string): Fiquery { return this._apply('gridStyle', (node) => applyStyle(this._scope, node, 'GRID', name)) }
 
   // ── Instances ──
 
@@ -1705,10 +1705,10 @@ export class Figuery {
     })
   }
   /** swap('Icon/Heart') or swap('Button', { Style: 'Secondary' }): another component, overrides kept where Figma can. */
-  swap(component: unknown, variant?: Record<string, string>): Figuery {
+  swap(component: unknown, variant?: Record<string, string>): Fiquery {
     return this._apply('swap', async (node) => {
       if (node.type !== 'INSTANCE') fail(`#${node.id} isn't an instance`, 'replaceWith() puts an instance in place of another layer.')
-      const target = await componentFor(component instanceof Figuery ? (await component._p)[0] : component, variant)
+      const target = await componentFor(component instanceof Fiquery ? (await component._p)[0] : component, variant)
       const old = await node.getMainComponentAsync()
       node.swapComponent(target)
       this._scope.did(node, () => node.swapComponent(old))
@@ -1719,7 +1719,7 @@ export class Figuery {
    * The components these instances are of, each once: a variant's set (what designers call the component, "Button"),
    * or the exact variant with main({ variant: true }).
    */
-  main(options: { variant?: boolean } = {}): Figuery {
+  main(options: { variant?: boolean } = {}): Fiquery {
     return this.pushStack(async (nodes) => {
       const out: any[] = []
       for (const n of nodes) {
@@ -1731,19 +1731,19 @@ export class Figuery {
     })
   }
   /** The instances of components (or of every variant, for a set). */
-  instances(): Figuery {
+  instances(): Fiquery {
     return this.pushStack(async (nodes) => {
       const out: any[] = []
       for (const n of nodes) for (const c of n.type === 'COMPONENT_SET' ? n.children : [n]) if (c.type === 'COMPONENT') out.push(...(await c.getInstancesAsync()))
       return out
     })
   }
-  detachInstance(): Figuery {
+  detachInstance(): Fiquery {
     return this.pushStack((nodes) => nodes.map((n) => (n.type === 'INSTANCE' ? this._scope.make(n.detachInstance()) : n)), 'detach')
   }
-  resetOverrides(): Figuery { return this._apply('resetOverrides', (node) => { if (node.type === 'INSTANCE') { node.resetOverrides(); this._scope.changed.add(node) } }) }
+  resetOverrides(): Fiquery { return this._apply('resetOverrides', (node) => { if (node.type === 'INSTANCE') { node.resetOverrides(); this._scope.changed.add(node) } }) }
   /** The same component, properties and overrides (nested ones too) as another instance. */
-  copyOverrides(from: Content): Figuery {
+  copyOverrides(from: Content): Fiquery {
     return this._apply('copyOverrides', async (to) => {
       const [source] = await resolveInput(this._scope, from)
       if (!source || source.type !== 'INSTANCE' || to.type !== 'INSTANCE') fail('copyOverrides needs two instances', '')
@@ -1772,7 +1772,7 @@ export class Figuery {
   // ── Components ──
 
   /** componentize('Card', { description }): each layer becomes a component, auto layout kept. */
-  toComponent(name?: string, options: { description?: string } = {}): Figuery {
+  toComponent(name?: string, options: { description?: string } = {}): Fiquery {
     return this.pushStack((nodes) => nodes.map((node) => {
       let component: any
       try {
@@ -1795,14 +1795,14 @@ export class Figuery {
       return component
     }), 'toComponent')
   }
-  componentize(name?: string, options: { description?: string } = {}): Figuery { return this.toComponent(name, options) }
+  componentize(name?: string, options: { description?: string } = {}): Fiquery { return this.toComponent(name, options) }
   /**
    * Instances made plain frames, for when the component itself can't do what the
    * screen needs (its layout is fixed, it can't stretch). Selects the frames, so a
    * chain goes on into them: .detach().find('text', { name: 'Amount' }).set(…). Their
    * layers' ids are new: reach them through the chain, not by the old ids.
    */
-  detach(): Figuery {
+  detach(): Fiquery {
     const s = this._scope
     return this.pushStack((nodes) => nodes.map((node) => {
       if (node.type !== 'INSTANCE') return node
@@ -1833,7 +1833,7 @@ export class Figuery {
   // ── Arranging: what designers do with the align and distribute buttons ──
 
   /** Lines the layers up on one edge or centre of the box around them all: 'left' | 'center' | 'right' | 'top' | 'middle' | 'bottom'. */
-  align(edge: 'left' | 'center' | 'right' | 'top' | 'middle' | 'bottom'): Figuery {
+  align(edge: 'left' | 'center' | 'right' | 'top' | 'middle' | 'bottom'): Fiquery {
     const s = this._scope
     return this.pushStack((nodes) => {
       const free = nodes.filter((n) => !inAutoLayout(n))
@@ -1852,7 +1852,7 @@ export class Figuery {
     }, 'align')
   }
   /** Spaces the layers out in a row or column: evenly between the first and last, or `gap` apart from the first. */
-  distribute(axis: 'horizontal' | 'vertical' = 'horizontal', gap?: number): Figuery {
+  distribute(axis: 'horizontal' | 'vertical' = 'horizontal', gap?: number): Fiquery {
     const s = this._scope
     return this.pushStack((nodes) => {
       const free = nodes.filter((n) => !inAutoLayout(n))
@@ -1873,7 +1873,7 @@ export class Figuery {
     }, 'distribute')
   }
   /** Puts each layer next to another: 'below' | 'above' | 'right' | 'left' of `target`, `gap` apart, lined up with it. */
-  place(where: 'below' | 'above' | 'right' | 'left', target: Content, gap = 24): Figuery {
+  place(where: 'below' | 'above' | 'right' | 'left', target: Content, gap = 24): Fiquery {
     const s = this._scope
     return this.pushStack(async (nodes) => {
       const [anchor] = await resolveInput(s, target)
@@ -1892,7 +1892,7 @@ export class Figuery {
     }, 'place')
   }
   /** Shrinks (or grows) a frame to its content: an auto layout one hugs it, any other is cut to the box around its children. */
-  fit(): Figuery {
+  fit(): Fiquery {
     const s = this._scope
     return this._apply('fit', (node) => {
       if (!('children' in node) || !node.children.length) return
@@ -1917,7 +1917,7 @@ export class Figuery {
   // ── A component's properties and slots ──
 
   /** Renames a property, or changes its default: .editProp('Label', { name: 'Title', default: 'Buy' }). */
-  editProp(name: string, change: { name?: string; default?: string | boolean }): Figuery {
+  editProp(name: string, change: { name?: string; default?: string | boolean }): Fiquery {
     const s = this._scope
     return this._apply('editProp', (node) => {
       const owner = node.type === 'COMPONENT' && node.parent && node.parent.type === 'COMPONENT_SET' ? node.parent : node
@@ -1931,7 +1931,7 @@ export class Figuery {
     })
   }
   /** Removes a property from a component or set (the layers it drove keep their look). */
-  removeProp(name: string): Figuery {
+  removeProp(name: string): Fiquery {
     const s = this._scope
     return this._apply('removeProp', (node) => {
       const owner = node.type === 'COMPONENT' && node.parent && node.parent.type === 'COMPONENT_SET' ? node.parent : node
@@ -1947,7 +1947,7 @@ export class Figuery {
     })
   }
   /** A slot in a component (where an instance's own content goes), named, `gap`/auto layout as a column: selects the slot. */
-  addSlot(name = 'Content'): Figuery {
+  addSlot(name = 'Content'): Fiquery {
     const s = this._scope
     return this.pushStack((nodes) => nodes.map((node) => {
       if (node.type !== 'COMPONENT') fail(`#${node.id} isn't a component`, "A slot goes in a component: $('component', { name: 'Card' }).addSlot('Content').")
@@ -1959,7 +1959,7 @@ export class Figuery {
     }), 'addSlot')
   }
   /** Puts a slot back to its component's own content (on an instance's slot). */
-  resetSlot(): Figuery {
+  resetSlot(): Fiquery {
     return this._apply('resetSlot', (node) => {
       if (node.type !== 'SLOT') fail(`#${node.id} isn't a slot`, "Find it first: screen.find('slot', { name: 'Content' }).resetSlot().")
       node.resetSlot()
@@ -1970,7 +1970,7 @@ export class Figuery {
    * variants({ 'State=Default': null, 'State=Disabled': v => v.find('instance[component=Button]').variant({ State: 'Disabled' }) })
    * on a component: one copy per variant, each changed by its function, combined into a set laid out in a grid.
    */
-  addVariants(spec: Record<string, ((this: any, v: Figuery) => any) | null> | string[], options: { name?: string; description?: string } = {}): Figuery {
+  addVariants(spec: Record<string, ((this: any, v: Fiquery) => any) | null> | string[], options: { name?: string; description?: string } = {}): Fiquery {
     const s = this._scope
     return this.pushStack(async (nodes) => {
       const sets: any[] = []
@@ -1986,7 +1986,7 @@ export class Figuery {
           member.name = variantName
           if (members.length) s.make(member)
           const change = Array.isArray(spec) ? null : spec[variantName]
-          if (change) await s.call(change, member, [new Figuery(s, Promise.resolve([member]), null)])
+          if (change) await s.call(change, member, [new Fiquery(s, Promise.resolve([member]), null)])
           members.push(member)
         }
         const set = figma.combineAsVariants(members, base.parent && base.parent.type !== 'INSTANCE' ? base.parent : figma.currentPage)
@@ -2000,9 +2000,9 @@ export class Figuery {
       return sets
     }, 'addVariants')
   }
-  variants(spec: Record<string, ((this: any, v: Figuery) => any) | null> | string[], options: { name?: string; description?: string } = {}): Figuery { return this.addVariants(spec, options) }
+  variants(spec: Record<string, ((this: any, v: Fiquery) => any) | null> | string[], options: { name?: string; description?: string } = {}): Fiquery { return this.addVariants(spec, options) }
   /** Components in the collection, combined into one set (laid out). */
-  combine(name?: string): Figuery {
+  combine(name?: string): Fiquery {
     return this.pushStack((nodes) => {
       const set = figma.combineAsVariants(nodes, nodes[0].parent && nodes[0].parent.type !== 'INSTANCE' ? nodes[0].parent : figma.currentPage)
       if (name) set.name = name
@@ -2011,7 +2011,7 @@ export class Figuery {
     }, 'combine')
   }
   /** addProp('Label', 'text', 'Buy', 'text', { name: 'Label' }): a component property, wired to the layers it drives in every variant. */
-  addProp(name: string, type: 'text' | 'bool' | 'boolean' | 'swap' | 'instance', fallback: unknown, kind: string | Filters, filters?: Filters): Figuery {
+  addProp(name: string, type: 'text' | 'bool' | 'boolean' | 'swap' | 'instance', fallback: unknown, kind: string | Filters, filters?: Filters): Fiquery {
     const [lk, lf] = spec(kind, filters)
     return this._apply('addProp', async (owner) => {
       if (owner.type === 'COMPONENT' && owner.parent && owner.parent.type === 'COMPONENT_SET') owner = owner.parent
@@ -2052,17 +2052,17 @@ export class Figuery {
   // ── Changing the tree (jQuery's manipulation) ──
 
   /** Puts content inside, at the end. Content: markup (built), a collection, layers. With several targets, later ones get copies. */
-  append(content: Content): Figuery { return this._insert('append', content, (target, node) => target.appendChild(node), (t) => t) }
-  prepend(content: Content): Figuery { return this._insert('prepend', content, (target, node, k) => target.insertChild(k, node), (t) => t) }
-  before(content: Content): Figuery { return this._insert('before', content, (target, node) => target.parent.insertChild(placeOf(target), node), (t) => t.parent) }
-  after(content: Content): Figuery { return this._insert('after', content, (target, node, k) => target.parent.insertChild(placeOf(target) + 1 + k, node), (t) => t.parent) }
+  append(content: Content): Fiquery { return this._insert('append', content, (target, node) => target.appendChild(node), (t) => t) }
+  prepend(content: Content): Fiquery { return this._insert('prepend', content, (target, node, k) => target.insertChild(k, node), (t) => t) }
+  before(content: Content): Fiquery { return this._insert('before', content, (target, node) => target.parent.insertChild(placeOf(target), node), (t) => t.parent) }
+  after(content: Content): Fiquery { return this._insert('after', content, (target, node, k) => target.parent.insertChild(placeOf(target) + 1 + k, node), (t) => t.parent) }
   /** Moves (or builds) these layers into a target: .appendTo('#12:40'). */
-  appendTo(target: Content): Figuery { return this._insertInto('appendTo', target, (t, node) => t.appendChild(node)) }
-  prependTo(target: Content): Figuery { return this._insertInto('prependTo', target, (t, node, k) => t.insertChild(k, node)) }
-  insertBefore(target: Content): Figuery { return this._insertInto('insertBefore', target, (t, node) => t.parent.insertChild(t.parent.children.indexOf(t), node)) }
-  insertAfter(target: Content): Figuery { return this._insertInto('insertAfter', target, (t, node, k) => t.parent.insertChild(t.parent.children.indexOf(t) + 1 + k, node)) }
+  appendTo(target: Content): Fiquery { return this._insertInto('appendTo', target, (t, node) => t.appendChild(node)) }
+  prependTo(target: Content): Fiquery { return this._insertInto('prependTo', target, (t, node, k) => t.insertChild(k, node)) }
+  insertBefore(target: Content): Fiquery { return this._insertInto('insertBefore', target, (t, node) => t.parent.insertChild(t.parent.children.indexOf(t), node)) }
+  insertAfter(target: Content): Fiquery { return this._insertInto('insertAfter', target, (t, node, k) => t.parent.insertChild(t.parent.children.indexOf(t) + 1 + k, node)) }
 
-  _insert(op: string, content: Content, put: (target: any, node: any, k: number) => void, host: (target: any) => any): Figuery {
+  _insert(op: string, content: Content, put: (target: any, node: any, k: number) => void, host: (target: any) => any): Fiquery {
     const s = this._scope
     return this._apply(op, async (target, i) => {
       if (!host(target)) fail(`#${target.id} has no parent to ${op} into`, '')
@@ -2074,7 +2074,7 @@ export class Figuery {
     })
   }
 
-  _insertInto(op: string, target: Content, put: (target: any, node: any, k: number) => void): Figuery {
+  _insertInto(op: string, target: Content, put: (target: any, node: any, k: number) => void): Fiquery {
     const s = this._scope
     return this.pushStack(async (nodes) => {
       const targets = await resolveInput(s, target)
@@ -2089,7 +2089,7 @@ export class Figuery {
     })
   }
 
-  remove(kind?: string | Filters, filters?: Filters): Figuery {
+  remove(kind?: string | Filters, filters?: Filters): Fiquery {
     const [k, f] = spec(kind, filters)
     return this.pushStack((nodes) => {
       const gone = nodes.filter((n) => test(n, k, f))
@@ -2098,9 +2098,9 @@ export class Figuery {
       return []
     })
   }
-  empty(): Figuery { return this._apply('empty', (node) => { for (const child of [...(node.children || [])]) this._scope.remove(child) }) }
+  empty(): Fiquery { return this._apply('empty', (node) => { for (const child of [...(node.children || [])]) this._scope.remove(child) }) }
   /** Copies in the same parent, just after each layer (Figma's clone). */
-  clone(): Figuery {
+  clone(): Fiquery {
     return this.pushStack((nodes) => nodes.map((node) => {
       // Figma puts a clone on the page: it goes right after its original, in the same parent.
       const copy = node.clone()
@@ -2113,7 +2113,7 @@ export class Figuery {
    * A copy beside each layer (to the right of anything in the way), named: the way to make a new state of a screen.
    * In the copy, `.find('#id')` with the original's ids finds the copy's layers.
    */
-  duplicate(name?: string, options: { gap?: number } = {}): Figuery {
+  duplicate(name?: string, options: { gap?: number } = {}): Fiquery {
     return this.pushStack((nodes) => nodes.map((node) => {
       const copy = copyBeside(node, options.gap)
       if (name) copy.name = name
@@ -2122,8 +2122,8 @@ export class Figuery {
       return copy
     }), 'duplicate')
   }
-  copy(name?: string, options: { gap?: number } = {}): Figuery { return this.duplicate(name, options) }
-  replaceWith(content: Content): Figuery {
+  copy(name?: string, options: { gap?: number } = {}): Fiquery { return this.duplicate(name, options) }
+  replaceWith(content: Content): Fiquery {
     const s = this._scope
     return this.pushStack(async (nodes) => {
       const out: any[] = []
@@ -2143,7 +2143,7 @@ export class Figuery {
     })
   }
   /** replaceWithInstance('Card', { Title: 'x' }): an instance in the layer's place, same size and sizing. */
-  replaceWithInstance(component: unknown, props?: Record<string, unknown>, variant?: Record<string, string>): Figuery {
+  replaceWithInstance(component: unknown, props?: Record<string, unknown>, variant?: Record<string, string>): Fiquery {
     const s = this._scope
     return this.pushStack(async (nodes) => {
       const out: any[] = []
@@ -2160,7 +2160,7 @@ export class Figuery {
     })
   }
   /** Wraps each layer in a new frame (markup or css for it): .wrap('<row gap="8" p="12"/>') or .wrap({ padding: 12 }). */
-  wrap(wrapper: string | Record<string, unknown> = {}): Figuery {
+  wrap(wrapper: string | Record<string, unknown> = {}): Fiquery {
     const s = this._scope
     return this.pushStack(async (nodes) => {
       const out: any[] = []
@@ -2188,7 +2188,7 @@ export class Figuery {
     })
   }
   /** Takes each layer's parent away, keeping the layer where it was. */
-  unwrap(): Figuery {
+  unwrap(): Fiquery {
     const s = this._scope
     return this._apply('unwrap', (node) => {
       const parent = node.parent
@@ -2199,7 +2199,7 @@ export class Figuery {
       if (!parent.children.length) s.remove(parent)
     })
   }
-  group(name?: string): Figuery {
+  group(name?: string): Fiquery {
     return this.pushStack((nodes) => {
       if (!nodes.length) return []
       const group = figma.group(nodes, nodes[0].parent, nodes[0].parent.children.indexOf(nodes[0]))
@@ -2207,17 +2207,17 @@ export class Figuery {
       return [this._scope.make(group)]
     }, 'group')
   }
-  ungroup(): Figuery { return this.pushStack((nodes) => nodes.flatMap((n) => (n.type === 'GROUP' ? figma.ungroup(n) : [n])), 'ungroup') }
-  flatten(): Figuery { return this.pushStack((nodes) => (nodes.length ? [this._scope.make(figma.flatten(nodes))] : []), 'flatten') }
+  ungroup(): Fiquery { return this.pushStack((nodes) => nodes.flatMap((n) => (n.type === 'GROUP' ? figma.ungroup(n) : [n])), 'ungroup') }
+  flatten(): Fiquery { return this.pushStack((nodes) => (nodes.length ? [this._scope.make(figma.flatten(nodes))] : []), 'flatten') }
   /** boolean('union' | 'subtract' | 'intersect' | 'exclude') on the collection. */
-  boolean(op: 'union' | 'subtract' | 'intersect' | 'exclude'): Figuery {
+  boolean(op: 'union' | 'subtract' | 'intersect' | 'exclude'): Fiquery {
     return this.pushStack((nodes) => {
       if (nodes.length < 2) fail(`${op} needs two layers or more`, '')
       return [this._scope.make(figma[op](nodes, nodes[0].parent))]
     }, op)
   }
   /** Moves each layer to an index in its parent (z-order): 0 is the back. */
-  order(index: number | 'front' | 'back'): Figuery {
+  order(index: number | 'front' | 'back'): Fiquery {
     return this._apply('order', (node) => {
       const parent = node.parent
       const at = index === 'front' ? parent.children.length - 1 : index === 'back' ? 0 : index
@@ -2228,7 +2228,7 @@ export class Figuery {
    * Pins each layer over its parent, out of auto layout: overlay('bottom', 24) for a toast, 'top', 'center',
    * or a corner ('top-right'). The layer comes from content when given: .overlay('<instance component="Toast"/>', 'bottom').
    */
-  overlay(contentOrAt?: Content, at?: string | number, offset?: number): Figuery {
+  overlay(contentOrAt?: Content, at?: string | number, offset?: number): Fiquery {
     const hasContent = typeof contentOrAt !== 'string' || contentOrAt.trim().startsWith('<')
     const content = hasContent ? contentOrAt : undefined
     const where = String((hasContent ? at : contentOrAt) || 'bottom')
@@ -2263,7 +2263,7 @@ export class Figuery {
   // ── Pictures and export ──
 
   /** A picture as the fill: image('https://…') or image(bytes), scaled 'fill' | 'fit' | 'crop' | 'tile'. */
-  image(src: string | Uint8Array, scaleMode: 'fill' | 'fit' | 'crop' | 'tile' = 'fill'): Figuery {
+  image(src: string | Uint8Array, scaleMode: 'fill' | 'fit' | 'crop' | 'tile' = 'fill'): Fiquery {
     return this._apply('image', async (node) => {
       if (!('fills' in node)) fail(`a ${KINDS[node.type] || node.type} can't show a picture`, 'Use a rect or frame.')
       const image = typeof src === 'string' ? await figma.createImageAsync(src) : figma.createImage(src)
@@ -2284,7 +2284,7 @@ export class Figuery {
 
   /** reactions() reads; navigateTo('#12:80', { trigger: 'click', transition: 'smart', duration: 300 }) links each layer to a frame. */
   reactions(value?: any[]): any { return value === undefined ? this.attr('reactions') : this._apply('reactions', (node) => setReactions(this._scope, node, value)) }
-  navigateTo(target: Content, options: { trigger?: string; transition?: 'instant' | 'dissolve' | 'smart' | 'move' | 'push' | 'slide'; duration?: number; overlay?: boolean } = {}): Figuery {
+  navigateTo(target: Content, options: { trigger?: string; transition?: 'instant' | 'dissolve' | 'smart' | 'move' | 'push' | 'slide'; duration?: number; overlay?: boolean } = {}): Fiquery {
     return this._apply('navigateTo', async (node) => {
       const [dest] = await resolveInput(this._scope, target)
       if (!dest) fail('navigateTo: the target matched nothing', 'Give the screen to go to by its id (#12:34), from figma_status or the outline.')
@@ -2302,7 +2302,7 @@ export class Figuery {
 
   // ── The canvas ──
 
-  select(): Figuery {
+  select(): Fiquery {
     return this.pushStack(async (nodes) => {
       const page = nodes[0] && pageOf(nodes[0])
       if (page && page !== figma.currentPage) await figma.setCurrentPageAsync(page)
@@ -2310,12 +2310,12 @@ export class Figuery {
       return nodes
     })
   }
-  zoom(): Figuery { return this.pushStack((nodes) => { if (nodes.length) figma.viewport.scrollAndZoomIntoView(nodes); return nodes }) }
+  zoom(): Fiquery { return this.pushStack((nodes) => { if (nodes.length) figma.viewport.scrollAndZoomIntoView(nodes); return nodes }) }
 
   // ── Grid auto layout, layout grids, geometry ──
 
   /** grid({ rows: 2, cols: 3, gap: 16, rowGap, colGap, rowSizes, colSizes }): a grid auto-layout frame. */
-  grid(options: { rows?: number; cols?: number; gap?: number; rowGap?: number; colGap?: number; rowSizes?: any[]; colSizes?: any[] }): Figuery {
+  grid(options: { rows?: number; cols?: number; gap?: number; rowGap?: number; colGap?: number; rowSizes?: any[]; colSizes?: any[] }): Fiquery {
     return this._apply('grid', (node) => {
       if (!('layoutMode' in node)) fail(`a ${KINDS[node.type] || node.type} can't be a grid`, 'Use a frame.')
       const s = this._scope
@@ -2331,7 +2331,7 @@ export class Figuery {
     })
   }
   /** cell(row, col, { rowSpan, colSpan }): where a layer sits in its grid parent (0-based). */
-  cell(row: number, col: number, span: { rowSpan?: number; colSpan?: number } = {}): Figuery {
+  cell(row: number, col: number, span: { rowSpan?: number; colSpan?: number } = {}): Fiquery {
     return this._apply('cell', (node) => {
       if (!node.parent || node.parent.layoutMode !== 'GRID') fail(`#${node.id}'s parent isn't a grid`, 'Make it one with .grid({ rows, cols }).')
       node.setGridChildPosition(row, col)
@@ -2341,7 +2341,7 @@ export class Figuery {
     })
   }
   /** layoutGrid({ columns: 12, gutter: 24, margin: 32 }) | layoutGrid({ rows: 8, … }) | layoutGrid({ grid: 8 }) | layoutGrid('Style name') | layoutGrid(null). */
-  layoutGrid(value: { columns?: number; rows?: number; grid?: number; gutter?: number; margin?: number; color?: string } | string | null): Figuery {
+  layoutGrid(value: { columns?: number; rows?: number; grid?: number; gutter?: number; margin?: number; color?: string } | string | null): Fiquery {
     return this._apply('layoutGrid', async (node) => {
       if (typeof value === 'string') return applyStyle(this._scope, node, 'GRID', value)
       if (!value) return this._scope.set(node, 'layoutGrids', [])
@@ -2352,25 +2352,25 @@ export class Figuery {
       this._scope.set(node, 'layoutGrids', [...(node.layoutGrids || []), grid])
     })
   }
-  rotate(degrees: number): Figuery { return this.set({ rotation: degrees }) }
+  rotate(degrees: number): Fiquery { return this.set({ rotation: degrees }) }
   /** Scales the layer and everything in it (strokes, text, radius), like the scale tool. */
-  scale(factor: number): Figuery {
+  scale(factor: number): Fiquery {
     return this._apply('scale', (node) => {
       const old = { w: node.width, h: node.height }
       node.rescale(factor)
       this._scope.did(node, () => node.rescale(old.w / node.width))
     })
   }
-  mask(on: boolean | 'alpha' | 'vector' | 'luminance' = true): Figuery {
+  mask(on: boolean | 'alpha' | 'vector' | 'luminance' = true): Fiquery {
     return this._apply('mask', (node) => {
       this._scope.set(node, 'isMask', on !== false)
       if (typeof on === 'string') this._scope.set(node, 'maskType', on.toUpperCase())
     })
   }
   /** Each layer's stroke as a vector shape (Figma's Outline stroke). */
-  outlineStroke(): Figuery { return this.pushStack((nodes) => nodes.map((n) => { const out = n.outlineStroke(); return out ? this._scope.make(out) : null })) }
+  outlineStroke(): Fiquery { return this.pushStack((nodes) => nodes.map((n) => { const out = n.outlineStroke(); return out ? this._scope.make(out) : null })) }
   /** Replaces text in text layers (a string or a /regex/), keeping the rest as it is. */
-  replaceText(find: string | RegExp, replacement: string): Figuery {
+  replaceText(find: string | RegExp, replacement: string): Fiquery {
     return this._apply('replaceText', async (node) => {
       for (const t of node.type === 'TEXT' ? [node] : 'findAll' in node ? node.findAll((n: any) => n.type === 'TEXT') : []) {
         const next = t.characters.replace(find, replacement)
@@ -2384,7 +2384,7 @@ export class Figuery {
   // ── Dev Mode ──
 
   /** annotate('**Tap** opens the cart', { category: 'Interaction', props: ['width', 'fills'] }). annotate(null) clears. */
-  annotate(text: string | null, options: { category?: string; props?: string[] } = {}): Figuery {
+  annotate(text: string | null, options: { category?: string; props?: string[] } = {}): Fiquery {
     return this._apply('annotate', async (node) => {
       if (!('annotations' in node)) fail(`a ${KINDS[node.type] || node.type} can't have annotations`, '')
       if (text === null) return this._scope.set(node, 'annotations', [])
@@ -2401,7 +2401,7 @@ export class Figuery {
     })
   }
   /** devStatus('ready' | 'completed' | null) on top-level frames, sections and components. */
-  devStatus(status: 'ready' | 'completed' | null): Figuery {
+  devStatus(status: 'ready' | 'completed' | null): Fiquery {
     return this._apply('devStatus', (node) => {
       // Figma marks only what sits on a page or in a section: a screen, not a layer inside one.
       if (!node.parent || (node.parent.type !== 'PAGE' && node.parent.type !== 'SECTION')) fail(`#${node.id} is inside another layer`, 'Mark the screen (a frame on the page or in a section) ready for dev, not a layer in it.')
@@ -2412,10 +2412,10 @@ export class Figuery {
 
 /** Part of a text layer: .range(0, 5).css({ 'font-weight': 700 }), .range(0, 5).text() reads it. */
 export class TextRange {
-  constructor(private owner: Figuery, private start: number, private end?: number) {}
+  constructor(private owner: Fiquery, private start: number, private end?: number) {}
   /** Styles the range, in .set()'s words: .range(0, 5).set({ fontWeight: 700, color: '#f00', link: 'https://…' }). */
-  set(values: Record<string, unknown>): Figuery { return this.css(values) }
-  css(values: Record<string, unknown>): Figuery {
+  set(values: Record<string, unknown>): Fiquery { return this.css(values) }
+  css(values: Record<string, unknown>): Fiquery {
     return this.owner._apply('range', async (node) => {
       if (node.type !== 'TEXT') return
       const end = this.end ?? node.characters.length
@@ -3093,7 +3093,7 @@ const CSS_KNOWN = new Set(['fill', 'color', 'stroke', 'border', 'stroke-width', 
 
 async function resolveInput(s: Scope, input: unknown, filters?: Filters, parent: any | null = null): Promise<any[]> {
   if (input === undefined || input === null) return []
-  if (input instanceof Figuery) return input._p
+  if (input instanceof Fiquery) return input._p
   if (Array.isArray(input)) return (await Promise.all(input.map((x) => resolveInput(s, x, filters, parent)))).flat()
   if (typeof input === 'object' && 'id' in (input as any) && 'type' in (input as any)) return [input]
   if (typeof input !== 'string') return fail(`can't find layers from ${typeof input}`, "Give a kind and filters ($('text', { name: 'Price*' })), an id ($('#12:34')), markup, or layers.")
@@ -3155,23 +3155,23 @@ function describeSpec(kind: string, filters: Filters): string {
 
 // ── $ ──
 
-export interface FigueryStatic {
+export interface FiqueryStatic {
   /** $(kind, filters), $('#12:34'), $(markup), $(layer | layers | collection). */
-  (input?: unknown, filters?: Filters): Figuery
-  fn: Figuery
+  (input?: unknown, filters?: Filters): Fiquery
+  fn: Fiquery
   /** The layer selectors look in (a screen, say); the current page by default. */
   root(node?: unknown): any
-  selection(): Figuery
-  page(name?: string): Figuery
+  selection(): Fiquery
+  page(name?: string): Fiquery
   /** A new instance (on the page until it's put somewhere): $.instance('Button', { variant: { Style: 'Primary' }, props: { Label: 'Pay' } }). */
-  instance(component: unknown, options?: { variant?: Record<string, string>; props?: Record<string, unknown> }): Figuery
+  instance(component: unknown, options?: { variant?: Record<string, string>; props?: Record<string, unknown> }): Fiquery
   /** A new layer: $.create('frame', { direction: 'column', gap: 8 }). */
-  create(type: string, css?: Record<string, unknown>): Figuery
+  create(type: string, css?: Record<string, unknown>): Fiquery
   /**
    * A new screen, placed to the right of everything on the page: a vertical auto layout frame, 390 wide and white
    * unless the options say otherwise. $.screen('Checkout', '<Header/><col gap="12" p="16"><Button Label="Pay"/></col>', { gap: 16 })
    */
-  screen(name: string, content?: string, options?: Record<string, unknown>): Figuery
+  screen(name: string, content?: string, options?: Record<string, unknown>): Fiquery
   component(spec: unknown, variant?: Record<string, string>): Promise<any>
   variable(name: string): Promise<any>
   style(name: string, type: 'TEXT' | 'PAINT' | 'EFFECT' | 'GRID'): Promise<any>
@@ -3203,7 +3203,7 @@ export interface FigueryStatic {
   /** Every local style whose name has `find` gets it replaced. Resolves with how many. */
   renameStyles(find: string | RegExp, replace: string): Promise<number>
   /** A new page, selected. */
-  createPage(name: string): Figuery
+  createPage(name: string): Fiquery
   renamePage(name: string, newName: string): Promise<any>
   /** Removes a page (not the one you're on). */
   removePage(name: string): Promise<any>
@@ -3229,35 +3229,35 @@ export interface FigueryStatic {
 }
 
 /** A fresh $: its own queue, root and journal. */
-export function figuery(options: FigueryOptions = {}): FigueryStatic {
+export function fiquery(options: FiqueryOptions = {}): FiqueryStatic {
   const s = new Scope(options)
-  const $ = ((input?: unknown, filters?: Filters) => new Figuery(s, s.enqueue(() => resolveInput(s, input, filters)), null, typeof input === 'string' ? input : '')) as FigueryStatic
-  $.fn = Figuery.prototype
-  ;($.fn as any).extend = (methods: Record<string, Function>) => Object.assign(Figuery.prototype, methods)
+  const $ = ((input?: unknown, filters?: Filters) => new Fiquery(s, s.enqueue(() => resolveInput(s, input, filters)), null, typeof input === 'string' ? input : '')) as FiqueryStatic
+  $.fn = Fiquery.prototype
+  ;($.fn as any).extend = (methods: Record<string, Function>) => Object.assign(Fiquery.prototype, methods)
   $.root = (node?: unknown) => {
     if (node === undefined) return s.rootNode()
     s.enqueue(async () => { s.root = (await resolveInput(s, node))[0] || null; return [] })
     return $
   }
-  $.selection = () => new Figuery(s, s.enqueue(() => [...figma.currentPage.selection]), null, ':selected')
-  $.page = (name?: string) => new Figuery(s, s.enqueue(async () => {
+  $.selection = () => new Fiquery(s, s.enqueue(() => [...figma.currentPage.selection]), null, ':selected')
+  $.page = (name?: string) => new Fiquery(s, s.enqueue(async () => {
     if (!name) return [figma.currentPage]
     const page = figma.root.children.find((p: any) => p.name === name || slug(p.name) === slug(name))
     if (!page) fail(`no page "${name}"`, `Pages: ${figma.root.children.map((p: any) => p.name).join(', ')}.`)
     await page.loadAsync()
     return [page]
   }), null)
-  $.instance = (component, opts = {}) => new Figuery(s, s.enqueue(async () => {
+  $.instance = (component, opts = {}) => new Fiquery(s, s.enqueue(async () => {
     const node = s.make((await componentFor(component, opts.variant)).createInstance())
     if (opts.props) await setReadableProps(s, node, opts.props)
     return [node]
   }), null, 'instance')
-  $.create = (type, css) => new Figuery(s, s.enqueue(async () => {
+  $.create = (type, css) => new Fiquery(s, s.enqueue(async () => {
     const node = await buildMarkup(s, { type, attrs: {}, children: [], text: '' }, null)
     if (css) await setCss(s, node, Object.fromEntries(Object.entries(css).map(([k, v]) => [normalKey(k), v])))
     return [node]
   }), null, type)
-  $.screen = (name, content, opts = {}) => new Figuery(s, s.enqueue(async () => {
+  $.screen = (name, content, opts = {}) => new Fiquery(s, s.enqueue(async () => {
     const page = figma.currentPage
     const others = page.children.filter((n: any) => !s.isRemoved(n) && 'width' in n)
     const attrs: Record<string, string> = { name, w: '390', fill: '#ffffff' }
@@ -3419,7 +3419,7 @@ export function figuery(options: FigueryOptions = {}): FigueryStatic {
     s.note(`variable mode ${collection.name}/${mode.name} removed`)
   })
   // Pages: made, renamed and removed (a removal waits for commit, so a failed script keeps the page).
-  $.createPage = (name: string) => new Figuery(s, s.enqueue(async () => {
+  $.createPage = (name: string) => new Fiquery(s, s.enqueue(async () => {
     const page = figma.createPage()
     page.name = name
     undoable(() => { try { page.remove() } catch (error) { /* gone */ } })
@@ -3570,4 +3570,4 @@ export function figuery(options: FigueryOptions = {}): FigueryStatic {
   return $
 }
 
-export default figuery
+export default fiquery

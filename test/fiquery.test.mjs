@@ -1,8 +1,8 @@
-// figuery against a fake Figma file: finding with (kind, filters), jQuery's
+// fiquery against a fake Figma file: finding with (kind, filters), jQuery's
 // rules (order, getters, end, each, plugins), setters, components, markup,
 // lint and rollback.
 //
-//   node packages/figuery/test/figuery.test.mjs
+//   node packages/fiquery/test/fiquery.test.mjs
 import { buildSync } from 'esbuild'
 import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -11,15 +11,15 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import * as file from './fakeFigma.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
-const outfile = join(mkdtempSync(join(tmpdir(), 'figuery-')), 'figuery.mjs')
-buildSync({ entryPoints: [join(here, '../src/figuery.ts')], bundle: true, format: 'esm', platform: 'neutral', outfile, logLevel: 'error' })
-const { figuery } = await import(pathToFileURL(outfile).href)
+const outfile = join(mkdtempSync(join(tmpdir(), 'fiquery-')), 'fiquery.mjs')
+buildSync({ entryPoints: [join(here, '../src/fiquery.ts')], bundle: true, format: 'esm', platform: 'neutral', outfile, logLevel: 'error' })
+const { fiquery } = await import(pathToFileURL(outfile).href)
 const { screen, title, price1, price2, promo, total, footer, buy, detachedButton, hiddenBadge, set, toast } = file
 const ok = (c, msg) => { if (!c) { console.log('FAIL:', msg); process.exitCode = 1 } else console.log('ok:', msg) }
 
 // ── Finding: $(kind, filters) ──
 {
-  const $ = figuery({ root: screen })
+  const $ = fiquery({ root: screen })
   ok((await $('text')).length === 5, "a kind alone: every text layer (the Button's label too)")
   ok((await $('instance', { of: 'Button' }))[0] === buy && (await $('instance', { of: 'button' })).length === 1, "of: the component an instance is of, any case")
   ok((await $('instance', { of: 'Button', props: { State: 'Default', Label: 'Add*' } })).length === 1 && (await $('instance', { of: 'Button', props: { State: 'Disabled' } })).length === 0, 'props: variants and properties by readable name, with wildcards')
@@ -37,11 +37,11 @@ const ok = (c, msg) => { if (!c) { console.log('FAIL:', msg); process.exitCode =
   ok(await $('#' + buy.id).closest('frame').name() === 'Footer' && (await $('#' + buy.id).parents('frame', { name: 'Product' })).length === 1, 'closest and parents take (kind, filters)')
   ok((await $('frame').filter({ name: 'Footer' })).length === 1 && (await $('text').not('text', { name: 'Price*' })).length === 3 && await $('#' + buy.id).is('instance', { of: 'Button' }), 'filter, not and is take (kind, filters)')
   ok(JSON.stringify(await $('instance').main().names()) === '["Button"]' && (await $('instance').main({ variant: true }))[0].type === 'COMPONENT', '.main() gives the set (what designers call the component), .names() each once')
-  const e = figuery({ root: screen })
+  const e = fiquery({ root: screen })
   e('text', { nmae: 'Price' })
   const typo = await e.settle()
   ok(typo && /no filter "nmae"/.test(typo.message) && /name/.test(typo.hint), 'a misspelt filter fails, with the filters there are')
-  const k = figuery({ root: screen })
+  const k = fiquery({ root: screen })
   k('text[name^=Price]')
   const old = await k.settle()
   ok(old && /isn't a kind/.test(old.message) && /\$\('text', \{ name/.test(old.hint), 'selector strings are gone: the error shows the (kind, filters) form')
@@ -49,7 +49,7 @@ const ok = (c, msg) => { if (!c) { console.log('FAIL:', msg); process.exitCode =
 
 // ── jQuery's rules ──
 {
-  const $ = figuery({ root: screen })
+  const $ = fiquery({ root: screen })
   $('#' + title.id).text('First')
   $('#' + title.id).text('Second')
   ok(await $('#' + title.id).text() === 'Second', 'calls run in the order made; a getter reads after the setters before it')
@@ -61,7 +61,7 @@ const ok = (c, msg) => { if (!c) { console.log('FAIL:', msg); process.exitCode =
   $('#' + total.id).shout()
   ok(await $('#' + total.id).text() === 'TOTAL $120', '$.fn.extend plugins; function values get (index, old)')
   ok(await $('#' + buy.id).props('Label') === 'Add to cart' && (await $('#' + buy.id).props()).Style === 'Primary', 'getters: props(name), props()')
-  const e = figuery({ root: screen })
+  const e = fiquery({ root: screen })
   e('#' + buy.id).props({ Lable: 'x' })
   const err = await e.settle()
   ok(err && /no property "Lable"/.test(err.message) && /Label/.test(err.hint), 'a wrong property name fails with the names it has')
@@ -71,7 +71,7 @@ const ok = (c, msg) => { if (!c) { console.log('FAIL:', msg); process.exitCode =
 
 // ── Setting, in designers' words or Figma's ──
 {
-  const $ = figuery({ root: screen })
+  const $ = fiquery({ root: screen })
   $('#' + footer.id).set({ padding: '12 20', gap: 8, radius: 16, shadow: '0 4 12 rgba(0,0,0,.2)', background: '#fafafa' })
   await $.settle()
   ok(footer.paddingTop === 12 && footer.paddingLeft === 20 && footer.itemSpacing === 8 && footer.cornerRadius === 16 && footer.effects[0].type === 'DROP_SHADOW' && Math.round(footer.fills[0].color.r * 255) === 250, 'set: padding, gap, radius, shadow, background')
@@ -97,7 +97,7 @@ const ok = (c, msg) => { if (!c) { console.log('FAIL:', msg); process.exitCode =
 
 // ── Components ──
 {
-  const $ = figuery({ root: screen })
+  const $ = fiquery({ root: screen })
   const made = await $('#' + footer.id).toComponent('Footer').addVariants({
     'State=Default': null,
     'State=Disabled': (v) => v.find('instance', { of: 'Button' }).props({ State: 'Disabled' }),
@@ -109,7 +109,7 @@ const ok = (c, msg) => { if (!c) { console.log('FAIL:', msg); process.exitCode =
 
 // ── Rollback ──
 {
-  const $ = figuery({ root: screen, atomic: true })
+  const $ = fiquery({ root: screen, atomic: true })
   $('#' + promo.id).hide()
   $('#' + price1.id).text('$99')
   $('#' + price1.id).props({ Label: 'x' })
@@ -120,7 +120,7 @@ const ok = (c, msg) => { if (!c) { console.log('FAIL:', msg); process.exitCode =
 
 // ── Component tags and new screens ──
 {
-  const $ = figuery({ root: screen })
+  const $ = fiquery({ root: screen })
   const before = file.page.children.length
   const made = await $.screen('Checkout', '<col name="Body" gap="12" p="16" w="fill"><text value="Pay for your order"/><Button State="Disabled">Pay $120</Button></col><Toast message="Paid"/>', { gap: 16 })
   const shot = made[0]
@@ -130,7 +130,7 @@ const ok = (c, msg) => { if (!c) { console.log('FAIL:', msg); process.exitCode =
   ok(shot.name === 'Checkout' && shot.parent === file.page && shot.layoutMode === 'VERTICAL' && shot.width === 390 && shot.itemSpacing === 16 && shot.x === right + 120, '$.screen: a new vertical frame, 390 wide, right of everything on the page')
   ok(body.layoutSizingHorizontal === 'FILL' && pay.type === 'INSTANCE' && pay.main.variantProperties.State === 'Disabled' && pay.props['Label#1:2'].value === 'Pay $120', '<Button State="Disabled">Pay $120</Button>: a real instance, variant by attribute, words to its text property')
   ok(shot.children[1].type === 'INSTANCE' && shot.children[1].main === toast && shot.children[1].props['Message#2:1'].value === 'Paid', '<Toast message="Paid"/>: properties by readable name, any case')
-  const e = figuery({ root: screen })
+  const e = fiquery({ root: screen })
   e.screen('Bad', '<Buton/>')
   const err = await e.settle()
   ok(err && /Buton/.test(err.message), 'a misspelt component tag fails')
@@ -147,7 +147,7 @@ const ok = (c, msg) => { if (!c) { console.log('FAIL:', msg); process.exitCode =
   slot.appendChild(own)
   shell.appendChild(slot)
   screen.appendChild(shell)
-  const lines = (await figuery({ root: screen })('#' + shell.id).outline(4)).split('\n')
+  const lines = (await fiquery({ root: screen })('#' + shell.id).outline(4)).split('\n')
   ok(lines.some((line) => line.includes('#' + own.id)) && !lines.some((line) => line.includes('"Message"')), "an outline shows what's in a shell's slot, not the template's hidden layers")
   const bar = file.instanceOf(toast)
   bar.name = 'Title Bar'
@@ -156,7 +156,7 @@ const ok = (c, msg) => { if (!c) { console.log('FAIL:', msg); process.exitCode =
   const header = new file.Node('FRAME', { name: 'Header' })
   header.appendChild(heading)
   shell.appendChild(header)
-  const withBar = (await figuery({ root: screen })('#' + shell.id).outline(4)).split('\n')
+  const withBar = (await fiquery({ root: screen })('#' + shell.id).outline(4)).split('\n')
   ok(withBar.some((line) => line.includes('#' + bar.id)) && withBar.filter((line) => line.includes('"Message"')).length === 0, "and its own visible parts: an instance as one line")
   ok(withBar.some((line) => line.includes('#' + heading.id)), "a frame with its words")
   // A placed component's own words that no property drives: a line each, with its id.
@@ -164,7 +164,7 @@ const ok = (c, msg) => { if (!c) { console.log('FAIL:', msg); process.exitCode =
   const amount = new file.Text({ name: 'Amount', characters: '$0' })
   row.appendChild(amount)
   shell.children.find((child) => child.type === 'SLOT').appendChild(row)
-  const withRow = (await figuery({ root: screen })('#' + shell.id).outline(6)).split('\n')
+  const withRow = (await fiquery({ root: screen })('#' + shell.id).outline(6)).split('\n')
   ok(withRow.some((line) => line.includes('#' + amount.id) && line.includes('"$0"')) && !withRow.some((line) => line.includes('"Saved"') && line.includes('text')), "a placed component's own words show with their ids; a property's text stays its property")
   shell.remove()
 }
@@ -179,14 +179,14 @@ const ok = (c, msg) => { if (!c) { console.log('FAIL:', msg); process.exitCode =
   body.appendChild(slot)
   shell.appendChild(body)
   screen.appendChild(shell)
-  const lines = (await figuery({ root: screen })('#' + shell.id).outline(5)).split('\n')
+  const lines = (await fiquery({ root: screen })('#' + shell.id).outline(5)).split('\n')
   ok(lines.some((line) => line.includes('#' + own.id)) && lines.some((line) => line.includes('#' + slot.id)), "a slot deep inside a shell: its content shows, with ids")
   shell.remove()
 }
 
 // ── Text ranges ──
 {
-  const $ = figuery({ root: screen })
+  const $ = fiquery({ root: screen })
   $('#' + title.id).range(0, 3).set({ fontWeight: 700, color: '#e5484d' })
   await $.settle()
   ok(!$.error && title.rangeFont && title.rangeFont.s === 0 && title.rangeFont.e === 3 && title.rangeFont.f.style === 'Bold', ".range().set() takes .set()'s words, color included")
@@ -232,7 +232,7 @@ const ok = (c, msg) => { if (!c) { console.log('FAIL:', msg); process.exitCode =
 
 // ── Variables: made in a script, and undone with it ──
 {
-  const $ = figuery({ root: screen, atomic: true })
+  const $ = fiquery({ root: screen, atomic: true })
   $.createVariable('radix', 'lavender/1', 'color', { Light: '#fdfdff', Dark: '#141522' })
   $.createVariable('radix', 'lavender/9', 'color', { Light: '#6e56cf', Dark: '#6e56cf' })
   await $.settle()
@@ -242,7 +242,7 @@ const ok = (c, msg) => { if (!c) { console.log('FAIL:', msg); process.exitCode =
   ok(!$.error && radix && radix.modes.map((m) => m.name).join() === 'Light,Dark' && made.length === 2 && made[1].valuesByMode[radix.modes[1].modeId].r < 0.5, 'createVariable: a collection with Light and Dark, and its variables')
   $.commit()
 
-  const $$ = figuery({ root: screen, atomic: true })
+  const $$ = fiquery({ root: screen, atomic: true })
   $$.createVariable('scratch', 'tmp/1', 'color', { Light: '#ffffff', Dark: '#000000' })
   $$.createVariable('radix', 'lavender/9', 'color', { Light: '#000000' })
   $$('#nope').text('x')
@@ -257,7 +257,7 @@ const ok = (c, msg) => { if (!c) { console.log('FAIL:', msg); process.exitCode =
 // ── Variables and styles: settings, renames, removals, updates; a failed script puts them all back ──
 {
   const all = async () => figma.variables.getLocalVariablesAsync()
-  const $ = figuery({ root: screen, atomic: true })
+  const $ = fiquery({ root: screen, atomic: true })
   $.createVariable('radix', 'lavender/9', 'color', { Light: '#6e56cf' }, { description: 'Solid backgrounds', scopes: ['fill', 'STROKE_COLOR'], code: { web: 'var(--lavender-9)' }, hidden: true })
   $.createStyle('paint', 'Brand/500', '#6c5ce7')
   $.createStyle('paint', 'Brand/500', '#00ff00', { description: 'Updated' })
@@ -268,7 +268,7 @@ const ok = (c, msg) => { if (!c) { console.log('FAIL:', msg); process.exitCode =
   ok(paints.length === 1 && paints[0].description === 'Updated' && paints[0].paints[0].color.g > 0.9, 'createStyle: a second call with the name updates the style, never a duplicate')
   $.commit()
 
-  const $$ = figuery({ root: screen, atomic: true })
+  const $$ = fiquery({ root: screen, atomic: true })
   $$.renameVariable('lavender/9', 'brand/9', 'radix')
   $$.renameMode('radix', 'Light', 'Day')
   $$.renameCollection('radix', 'Brand')
@@ -287,14 +287,14 @@ const ok = (c, msg) => { if (!c) { console.log('FAIL:', msg); process.exitCode =
   const radix = (await figma.variables.getLocalVariableCollectionsAsync()).find((c) => c.name === 'radix')
   ok(back.name === 'lavender/9' && radix && radix.modes[0].name === 'Light' && back.scopes.join() === 'ALL_FILLS,STROKE_COLOR' && back.codeSyntax.WEB === 'var(--lavender-9)' && back.valuesByMode[radix.modes[0].modeId].b > 0.7 && (await figma.getLocalPaintStylesAsync())[0]?.name === 'Brand/500' && (await all()).some((v) => v.name === 'lavender/1'), 'a failed script puts back names, modes, settings and values, and removes nothing')
 
-  const $3 = figuery({ root: screen, atomic: true })
+  const $3 = fiquery({ root: screen, atomic: true })
   $3.removeVariable('lavender/1', 'radix')
   $3.removeStyle('Brand/500')
   await $3.settle()
   $3.commit()
   ok(!(await all()).some((v) => v.name === 'lavender/1') && !(await figma.getLocalPaintStylesAsync()).length, 'removals happen when the script finishes')
 
-  const $4 = figuery({ root: screen, atomic: true })
+  const $4 = fiquery({ root: screen, atomic: true })
   $4.renameVariable('lavender/99', 'x')
   await $4.settle()
   ok(/no variable "lavender\/99"/.test(String($4.error && $4.error.message)) && /Close ones: lavender\/9/.test($4.error.hint), 'a name that isn\'t there fails with the closest')
@@ -302,7 +302,7 @@ const ok = (c, msg) => { if (!c) { console.log('FAIL:', msg); process.exitCode =
 
 // Text matches ignore the spaces around it.
 {
-  const $ = figuery({ root: screen })
+  const $ = fiquery({ root: screen })
   const spaced = figma.createText()
   Object.assign(spaced, { name: 'Dismiss', characters: '  No thanks' })
   screen.appendChild(spaced)
@@ -312,7 +312,7 @@ const ok = (c, msg) => { if (!c) { console.log('FAIL:', msg); process.exitCode =
 
 // Hiding part of a component's instance: the columns around it hug what's left (no gap); outside an instance, nothing changes.
 {
-  const $ = figuery({ root: screen })
+  const $ = fiquery({ root: screen })
   const card = figma.createFrame()
   Object.assign(card, { type: 'INSTANCE', name: 'Message', layoutMode: 'VERTICAL', layoutSizingVertical: 'FIXED' })
   const body = figma.createFrame()
@@ -337,7 +337,7 @@ const ok = (c, msg) => { if (!c) { console.log('FAIL:', msg); process.exitCode =
 // Inside a component placed in another's slot, Figma can't read a layer's parent: hiding still
 // works, and the columns hug from the component down; .parent() says what to do instead.
 {
-  const $ = figuery({ root: screen })
+  const $ = fiquery({ root: screen })
   const flag = figma.createFrame()
   Object.assign(flag, { type: 'INSTANCE', name: 'Flag', layoutMode: 'VERTICAL', layoutSizingVertical: 'FIXED' })
   const body = figma.createFrame()
@@ -352,7 +352,7 @@ const ok = (c, msg) => { if (!c) { console.log('FAIL:', msg); process.exitCode =
   $('instance', { name: 'Flag' }).find('frame', { name: 'Frame 5' }).hide()
   await $.settle()
   ok(!$.error && row.visible === false && body.layoutSizingVertical === 'HUG' && flag.layoutSizingVertical === 'HUG', 'hiding in a slotted component: hidden, and the columns hug from the component down')
-  const $$ = figuery({ root: screen })
+  const $$ = fiquery({ root: screen })
   $$('instance', { name: 'Flag' }).find('frame', { name: 'Frame 5' }).parent().hide()
   await $$.settle()
   ok($$.error && /can't reach this layer's parent/.test($$.error.message) && /find\('frame', \{ name/.test($$.error.hint), ".parent() where Figma can't: a failure with what to do")
@@ -368,7 +368,7 @@ const ok = (c, msg) => { if (!c) { console.log('FAIL:', msg); process.exitCode =
   const heading = figma.createText()
   Object.assign(heading, { name: 'Heading', characters: 'Shoes', fontName: { family: 'Be Vietnam Pro', style: 'Bold' } })
   screen.appendChild(heading)
-  const $ = figuery({ root: screen })
+  const $ = fiquery({ root: screen })
   $('text', { name: 'Heading' }).text('Offers')
   await $.settle()
   const report = $.report()
@@ -383,7 +383,7 @@ const ok = (c, msg) => { if (!c) { console.log('FAIL:', msg); process.exitCode =
 {
   const row = file.instanceOf(toast)
   screen.appendChild(row)
-  const $ = figuery({ root: screen, atomic: true })
+  const $ = fiquery({ root: screen, atomic: true })
   $('#' + row.id).detach().find('text', { name: 'Message' }).text('Order placed')
   await $.settle()
   ok(!$.error && row.type === 'FRAME' && row.detachedInfo && row.children[0].characters === 'Order placed', 'detach: a plain frame, changed through the chain')
@@ -397,7 +397,7 @@ const ok = (c, msg) => { if (!c) { console.log('FAIL:', msg); process.exitCode =
 
 // Clone: the copy goes right after its original, in the same parent (Figma itself puts clones on the page).
 {
-  const $ = figuery({ root: screen, atomic: true })
+  const $ = fiquery({ root: screen, atomic: true })
   const parent = price1.parent
   const before = parent.children.length
   $('#' + price1.id).clone()
@@ -409,7 +409,7 @@ const ok = (c, msg) => { if (!c) { console.log('FAIL:', msg); process.exitCode =
 
 // A component made after the file's components were first looked up is still found by name.
 {
-  const $ = figuery({ root: screen, atomic: true })
+  const $ = fiquery({ root: screen, atomic: true })
   await $.component('Button')
   const card = new file.Node('FRAME', { name: 'Late Card', width: 20, height: 20 })
   screen.appendChild(card)
@@ -428,7 +428,7 @@ const ok = (c, msg) => { if (!c) { console.log('FAIL:', msg); process.exitCode =
   const c = new file.Node('FRAME', { name: 'C', x: 130, y: 5, width: 20, height: 20 })
   for (const n of [a, b, c]) board.appendChild(n)
   file.page.appendChild(board)
-  const $ = figuery({ root: board, atomic: true })
+  const $ = fiquery({ root: board, atomic: true })
   $('frame', { name: ['A', 'B', 'C'] }).align('top')
   await $.settle()
   ok(!$.error && a.y === 5 && b.y === 5 && c.y === 5, 'align: every one on the top edge of the box around them')
@@ -450,7 +450,7 @@ const ok = (c, msg) => { if (!c) { console.log('FAIL:', msg); process.exitCode =
 {
   const comp = new file.Node('COMPONENT', { name: 'Card', defs: { 'Label#9:1': { type: 'TEXT', defaultValue: 'Hi' }, 'Icon#9:2': { type: 'BOOLEAN', defaultValue: true } } })
   file.page.appendChild(comp)
-  const $ = figuery({ root: file.page, atomic: true })
+  const $ = fiquery({ root: file.page, atomic: true })
   $('#' + comp.id).editProp('Label', { name: 'Title', default: 'Buy' }).removeProp('Icon')
   const slot = $('#' + comp.id).addSlot('Content')
   await $.settle()
@@ -465,7 +465,7 @@ const ok = (c, msg) => { if (!c) { console.log('FAIL:', msg); process.exitCode =
 
 // Pages, fonts, and file-wide renames of variables and styles, all undone by a rollback.
 {
-  const $ = figuery({ root: file.page, atomic: true })
+  const $ = fiquery({ root: file.page, atomic: true })
   $.createPage('Flows')
   await $.settle()
   ok(!$.error && figma.root.children.some((p) => p.type === 'PAGE' && p.name === 'Flows'), 'createPage')
@@ -502,7 +502,7 @@ const ok = (c, msg) => { if (!c) { console.log('FAIL:', msg); process.exitCode =
   Object.defineProperty(broken, 'children', { get() { throw new Error('in get_children: The node (instance sublayer or table cell) with id "I1;2" does not exist') }, configurable: true })
   card.findAll = function () { throw new Error('in get_children: The node does not exist') }
   screen.appendChild(card)
-  const $ = figuery({ root: screen, atomic: true })
+  const $ = fiquery({ root: screen, atomic: true })
   const outline = await $('#' + card.id).outline(4)
   ok(outline.includes('#' + ok1.id) && outline.includes('"Broken"'), 'outline: past a layer Figma lost, the rest read')
   ok((await $('#' + card.id).find('text', { name: 'Total' }).count()) === 1, 'find: past a lost layer')
@@ -522,7 +522,7 @@ const ok = (c, msg) => { if (!c) { console.log('FAIL:', msg); process.exitCode =
   const calls = []
   const real = buy.setProperties
   buy.setProperties = function (change) { calls.push(Object.keys(change)); return real.call(this, change) }
-  const $ = figuery({ root: screen, atomic: true })
+  const $ = fiquery({ root: screen, atomic: true })
   $('#' + buy.id).props({ Label: 'Pay', State: 'Disabled' })
   const err = await $.settle()
   ok(!err && calls.length === 2 && calls[0].join() === 'State' && calls[1].join() === 'Label#1:2' && buy.main.variantProperties.State === 'Disabled' && buy.props['Label#1:2'].value === 'Pay', 'props(): a variant is switched before the texts, in a call of its own')
@@ -530,14 +530,14 @@ const ok = (c, msg) => { if (!c) { console.log('FAIL:', msg); process.exitCode =
   buy.setProperties = real
 }
 {
-  const $ = figuery({ root: screen, atomic: true })
+  const $ = fiquery({ root: screen, atomic: true })
   $('#999:9').text('x')
   const err = await $.settle()
   ok(err && /no layer #999:9/.test(err.message) && /Read the outline again/.test(err.hint), '$(#id) that is gone stops the script, saying to read the outline again')
   await $.rollback()
 }
 {
-  const $ = figuery({ root: screen, atomic: true })
+  const $ = fiquery({ root: screen, atomic: true })
   $(screen).find('#999:9').text('x')
   const err = await $.settle()
   ok(err && /no layer #999:9/.test(err.message), '.find(#id) that is gone stops the script, not a later step on nothing')
@@ -548,7 +548,7 @@ const ok = (c, msg) => { if (!c) { console.log('FAIL:', msg); process.exitCode =
   const ghost = title.parent.children[title.parent.children.indexOf(title)]
   const at = title.parent.children.indexOf(title)
   title.parent.children.splice(at, 1)
-  const $ = figuery({ root: screen, atomic: true })
+  const $ = fiquery({ root: screen, atomic: true })
   $(ghost).before('<text value="x"/>')
   const err = await $.settle()
   ok(err && /isn't where it was found/.test(err.message) && !/negative index/.test(err.message), 'before() on a rebuilt layer: says so, never an insert at -1')
@@ -567,7 +567,7 @@ const ok = (c, msg) => { if (!c) { console.log('FAIL:', msg); process.exitCode =
   const standIn = new Node('FRAME', { name: 'Form', id: `${slot.id};${real.id}x` })
   shellScreen.findAllWithCriteria = ({ types }) => [shell, slot, standIn].filter((n) => types.includes(n.type))
   screen.appendChild(shellScreen)
-  const $ = figuery({ root: shellScreen, atomic: true })
+  const $ = fiquery({ root: shellScreen, atomic: true })
   const byId = await $(shellScreen).find('#' + real.id)
   const byName = await $(shellScreen).find('frame', { name: 'Form' })
   ok(byId.length === 1 && byId[0] === real && byName.length === 1 && byName[0] === real, 'a layer in a shell\'s slot: found by its outline id and by name, never Figma\'s stand-in')
@@ -585,7 +585,7 @@ const ok = (c, msg) => { if (!c) { console.log('FAIL:', msg); process.exitCode =
   box.findAll = () => []
   box.findAllWithCriteria = () => []
   box.findOne = () => null
-  const $ = figuery({ root: screen, atomic: true })
+  const $ = fiquery({ root: screen, atomic: true })
   const got = await $(box).find('#' + hidden.id)
   ok(got.length === 1 && got[0] === hidden, '.find(#id): Figma\'s own lookup finds a layer its search misses (a slot\'s)')
   await $.rollback()
@@ -601,7 +601,7 @@ const ok = (c, msg) => { if (!c) { console.log('FAIL:', msg); process.exitCode =
   const old = new Text({ name: 'Heading', characters: 'Old' })
   card.appendChild(old)
   screen.appendChild(card)
-  const $ = figuery({ root: screen, atomic: true })
+  const $ = fiquery({ root: screen, atomic: true })
   await $(card).outline(3)
   const oldId = old.id
   old.remove()

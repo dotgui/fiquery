@@ -1,18 +1,18 @@
-// The figuery MCP server: Claude Code's side of the bridge to Figma. It talks
+// The fiquery MCP server: Claude Code's side of the bridge to Figma. It talks
 // MCP over stdio to Claude Code, and listens on ws://localhost:3055 for the
-// figuery plugin's panel in Figma. Each tool call becomes a request to the
-// plugin, which runs it with figuery loaded and answers.
+// fiquery plugin's panel in Figma. Each tool call becomes a request to the
+// plugin, which runs it with fiquery loaded and answers.
 //
-// Built into figuery-mcp.mjs (npm run build:claude-plugin), one file with its
+// Built into fiquery-mcp.mjs (npm run build:claude-plugin), one file with its
 // dependencies, so the Claude Code plugin needs no install step.
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import { WebSocketServer, type WebSocket } from 'ws'
 import { z } from 'zod'
 
-const PORT = Number(process.env.FIGUERY_PORT || 3055)
+const PORT = Number(process.env.FIQUERY_PORT || 3055)
 const TIMEOUT = 3 * 60 * 1000
-const log = (...args: unknown[]) => console.error('[figuery]', ...args)
+const log = (...args: unknown[]) => console.error('[fiquery]', ...args)
 
 // ── The plugin connection ──
 
@@ -55,8 +55,8 @@ function listen(): void {
 }
 
 const NOT_CONNECTED = () => busy
-  ? `Another Claude Code session is using port ${PORT} for figuery. Close it (or its figuery tools), and this session takes over within a few seconds.`
-  : 'The figuery plugin isn\'t open in Figma. Ask the user to open the Figma desktop app, then Plugins → Development → figuery (first time: Plugins → Development → Import plugin from manifest…, and pick figma-plugin/manifest.json inside the figuery Claude Code plugin). It connects by itself within a few seconds.'
+  ? `Another Claude Code session is using port ${PORT} for fiquery. Close it (or its fiquery tools), and this session takes over within a few seconds.`
+  : 'The fiquery plugin isn\'t open in Figma. Ask the user to open the Figma desktop app, then Plugins → Development → fiquery (first time: Plugins → Development → Import plugin from manifest…, and pick figma-plugin/manifest.json inside the fiquery Claude Code plugin). It connects by itself within a few seconds.'
 
 function request<T = any>(type: string, params: Record<string, unknown> = {}): Promise<T> {
   if (!plugin || plugin.readyState !== 1) return Promise.reject(new Error(NOT_CONNECTED()))
@@ -73,11 +73,11 @@ function request<T = any>(type: string, params: Record<string, unknown> = {}): P
 const text = (value: unknown) => ({ content: [{ type: 'text' as const, text: typeof value === 'string' ? value : JSON.stringify(value, null, 2) }] })
 const failure = (error: any) => ({ isError: true, content: [{ type: 'text' as const, text: `${error.message}${error.hint ? `\nHint: ${error.hint}` : ''}` }] })
 
-const server = new McpServer({ name: 'figuery', version: '0.1.0' })
+const server = new McpServer({ name: 'fiquery', version: '0.1.0' })
 
-server.registerTool('figuery_status', {
+server.registerTool('fiquery_status', {
   title: 'Figma connection',
-  description: 'Whether the figuery plugin is open in Figma, and the open file, page, selection and top-level screens (with ids). Call this first. Load the figuery skill before writing scripts.',
+  description: 'Whether the fiquery plugin is open in Figma, and the open file, page, selection and top-level screens (with ids). Call this first. Load the fiquery skill before writing scripts.',
   inputSchema: {},
   annotations: { readOnlyHint: true },
 }, async () => {
@@ -85,7 +85,7 @@ server.registerTool('figuery_status', {
   try { return text({ connected: true, ...(await request('status')) }) } catch (error) { return failure(error) }
 })
 
-server.registerTool('figuery_read', {
+server.registerTool('fiquery_read', {
   title: 'Read the design',
   description: 'Reads the Figma file. outline: one line per layer (#id kind "name" size layout fill text "of Component" props), the ids to act on. lint: what looks wrong. components / variables / styles: what the file has to build with. id defaults to the selected layer.',
   inputSchema: {
@@ -100,11 +100,11 @@ server.registerTool('figuery_read', {
   try { return text(await request('read', params)) } catch (error) { return failure(error) }
 })
 
-server.registerTool('figuery_run', {
-  title: 'Run a figuery script',
-  description: 'Runs a figuery script (jQuery for Figma) in the open file, all or nothing: if it fails, everything it did is undone and the error comes back with a hint. The script gets `$` (searching inside `within`) and `screen` (`within` as a collection); no raw `figma` API. Returns what it made and changed, warnings (empty matches), lint, and the script\'s return value. Load the figuery skill for the language.',
+server.registerTool('fiquery_run', {
+  title: 'Run a fiquery script',
+  description: 'Runs a fiquery script (jQuery for Figma) in the open file, all or nothing: if it fails, everything it did is undone and the error comes back with a hint. The script gets `$` (searching inside `within`) and `screen` (`within` as a collection); no raw `figma` API. Returns what it made and changed, warnings (empty matches), lint, and the script\'s return value. Load the fiquery skill for the language.',
   inputSchema: {
-    script: z.string().describe('figuery calls, top to bottom. `return` a value to read it.'),
+    script: z.string().describe('fiquery calls, top to bottom. `return` a value to read it.'),
     within: z.string().optional().describe('The layer it works in (a screen id like "12:34"). Defaults to the selection, or the page.'),
     copyOf: z.string().optional().describe('Work on a copy of this layer, made beside it; the original\'s ids find the copy\'s layers.'),
     copyName: z.string().optional().describe('The copy\'s name, e.g. "Checkout / Paid".'),
@@ -116,7 +116,7 @@ server.registerTool('figuery_run', {
   } catch (error) { return failure(error) }
 })
 
-server.registerTool('figuery_shot', {
+server.registerTool('fiquery_shot', {
   title: 'Picture of a layer',
   description: 'A PNG of a layer, to check how a change looks. id defaults to the selection.',
   inputSchema: {

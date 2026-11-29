@@ -1,13 +1,13 @@
-# figuery rulebook
+# fiquery rulebook
 
-Generated from `GUIDE` in figuery/agent (npm run build:claude-plugin). Don't edit by hand. Here "run" is figuery_run, "read" figuery_read, "shot" figuery_shot.
+Generated from `GUIDE` in fiquery/agent (npm run build:claude-plugin). Don't edit by hand. Here "run" is fiquery_run, "read" fiquery_read, "shot" fiquery_shot.
 
-Read this before your first script in a job that changes a Figma file. The cheat sheet says what figuery can do; this says how to do it without breaking things.
+Read this before your first script in a job that changes a Figma file. The cheat sheet says what fiquery can do; this says how to do it without breaking things.
 
 ## Hard rules
 
 1. **Read before you write.** Get the screen's outline first and use its ids (`screen.find('#12:58')`). Never guess an id, a component's name or a property's name: use what a read showed.
-2. **Only figuery.** Scripts get `$` and `screen`; there is no raw `figma`. Write calls top to bottom with no `await`, except to read a value (`await $.variables()`, `await x.set('fill')`), and `return` what you read.
+2. **Only fiquery.** Scripts get `$` and `screen`; there is no raw `figma`. Write calls top to bottom with no `await`, except to read a value (`await $.variables()`, `await x.set('fill')`), and `return` what you read.
 3. **Markup is one single-quoted string literal**: no `${}`, every tag closed, every attribute quoted. Attributes on a component's tag set its properties and variants by the names its definition lists; words inside the tag go to its text property.
 4. **A component the file has is placed as its instance**, never drawn from frames and text. Set its props and variants; swap to change it. Rebuilding a component is always wrong.
 5. **Change only what was asked**, and keep what each part is. A colour change on a filled button is its fill; on a text or outline button, its label (and outline); on an icon button, its icon or circle. Check the instance's variant (Type=Text Button, Primary…) to tell which.
@@ -23,7 +23,7 @@ Read this before your first script in a job that changes a Figma file. The cheat
 - **Read the result before looking.** It lists what was made and changed, its log, warnings and lint. Lint's layout findings are real.
 - **Ids change** for a detached instance's layers and for a copy made by .duplicate(). Chain on (`.detach().find('text', { name: 'Amount' })`), or read the outline again. On a copy made by the run's copyOf, the original's ids still find the copy's layers.
 
-## Traps figuery doesn't take away
+## Traps fiquery doesn't take away
 
 | Trap | What to do |
 |---|---|

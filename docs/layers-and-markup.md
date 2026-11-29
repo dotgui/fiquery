@@ -1,6 +1,6 @@
 # Adding layers and markup
 
-figuery can add layers in two ways: by moving or copying layers you already have, and by building new ones from **markup**, a small XML that describes layers the way HTML describes a page. Markup is the quickest way to try out a screen using your own design system's components.
+fiquery can add layers in two ways: by moving or copying layers you already have, and by building new ones from **markup**, a small XML that describes layers the way HTML describes a page. Markup is the quickest way to try out a screen using your own design system's components.
 
 ## Your components as tags
 
@@ -141,18 +141,18 @@ $('#12:40').empty()                                   // all its children
 
 ## Your own builder
 
-Markup is built by figuery's own builder unless you give it one:
+Markup is built by fiquery's own builder unless you give it one:
 
 ```js
-const $ = figuery({
+const $ = fiquery({
   builder: async (markup, { parent }) => {
     // Build the layers your way (a design-file importer, say) and return them,
-    // or return null to let figuery's own builder do it.
+    // or return null to let fiquery's own builder do it.
   },
 })
 ```
 
-Popover, where figuery started, plugs in its `.gui` design-file importer here, so markup comes out bound to the design system's variables and styles as well as its components.
+Popover, where fiquery started, plugs in its `.gui` design-file importer here, so markup comes out bound to the design system's variables and styles as well as its components.
 
 ## Recipes
 

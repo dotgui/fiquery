@@ -1,8 +1,8 @@
-// figuery for agents (README.md, "For AI agents"): the cheat sheet a model
+// fiquery for agents (README.md, "For AI agents"): the cheat sheet a model
 // reads, running the script it writes (atomically: a failure undoes it all),
 // reading a layer back, and checking a script before it's sent.
 //
-//   import { REFERENCE, runScript } from 'figuery/agent'
+//   import { REFERENCE, runScript } from 'fiquery/agent'
 //   const result = await runScript({ script, within: '12:34' })
 //   if (!result.ok) /* send result.error and result.hint back to the model */
 //
@@ -10,15 +10,15 @@
 // scriptIn, markupIn, idsIn and scriptProblems are plain text work and run
 // anywhere (the app or server that talks to the model). GUIDE (guide.ts) is
 // the longer rulebook, read when a job asks for it.
-import { copyBeside, figuery, KINDS, lintNodes, type FigueryOptions } from './figuery'
+import { copyBeside, fiquery, KINDS, lintNodes, type FiqueryOptions } from './fiquery'
 
 export { GUIDE } from './guide'
 
 declare const figma: any
 declare function btoa(data: string): string
 
-/** figuery, for prompts: the same text every call, so it stays cached. */
-export const REFERENCE = `figuery is jQuery for Figma. Write a short script; it runs top to bottom in Figma, every call queued in order (no await, except to read a value). Given: \`$\`, and \`screen\` (the layer you work on; the copy, when working on a copy). There is no raw \`figma\` API.
+/** fiquery, for prompts: the same text every call, so it stays cached. */
+export const REFERENCE = `fiquery is jQuery for Figma. Write a short script; it runs top to bottom in Figma, every call queued in order (no await, except to read a value). Given: \`$\`, and \`screen\` (the layer you work on; the copy, when working on a copy). There is no raw \`figma\` API.
 
 Find with $(kind, filters); every method that selects takes the same (kind, filters):
 - kinds: any, frame, group, section, text, instance, component, componentSet, rectangle, ellipse, vector, line, image (anything showing a picture)
@@ -70,7 +70,7 @@ async function nodeById(id: string): Promise<any> {
 }
 
 export interface RunRequest {
-  /** figuery calls, top to bottom. `$` and `screen` are given. */
+  /** fiquery calls, top to bottom. `$` and `screen` are given. */
   script: string
   /** The layer it works on (a screen): searches look inside it. The current page otherwise. */
   within?: string
@@ -79,8 +79,8 @@ export interface RunRequest {
   copyName?: string
   /** Undo everything when the script fails (the default). */
   atomic?: boolean
-  /** Builds markup your own way (a design-system importer, say); figuery's built-in builder otherwise. */
-  builder?: FigueryOptions['builder']
+  /** Builds markup your own way (a design-system importer, say); fiquery's built-in builder otherwise. */
+  builder?: FiqueryOptions['builder']
 }
 
 export interface RunResult {
@@ -100,11 +100,11 @@ export interface RunResult {
   rolledBack?: boolean
 }
 
-/** Runs a figuery script; a failure undoes what it did. What it made and changed, a log, lint, and its return value. */
+/** Runs a fiquery script; a failure undoes what it did. What it made and changed, a log, lint, and its return value. */
 export async function runScript(request: RunRequest): Promise<RunResult> {
   const atomic = request.atomic !== false
   let root: any = request.within ? await nodeById(request.within) : figma.currentPage
-  const $ = figuery({ atomic, root, builder: request.builder })
+  const $ = fiquery({ atomic, root, builder: request.builder })
   let copy: any = null
   if (request.copyOf) {
     copy = copyBeside(await nodeById(request.copyOf))
@@ -160,7 +160,7 @@ function serialize(value: unknown): unknown {
 
 /** A read for the agent: a layer's outline (capped, with an offset to page on) or its lint. */
 export async function readLayer(params: { what: 'outline' | 'lint'; id: string; depth?: number; offset?: number; max?: number }): Promise<string> {
-  const $ = figuery({})
+  const $ = fiquery({})
   const layer = $(`#${(await nodeById(params.id)).id}`)
   if (params.what === 'lint') {
     const found = await layer.lint()

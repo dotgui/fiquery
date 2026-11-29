@@ -1,6 +1,6 @@
 # Reading a design
 
-Before you (or a model) can change a screen, you have to see it. figuery has reads for that: some for people, and some shaped for models.
+Before you (or a model) can change a screen, you have to see it. fiquery has reads for that: some for people, and some shaped for models.
 
 ## Getters
 
@@ -90,7 +90,7 @@ await $('#12:34').lint()
 
 It looks for things that are often mistakes: zero sizes, empty text, text that won't fit, layers cut off by a clipping parent, and a layer set to fill a parent that hugs it.
 
-After those it lists what's off the file's design system: a colour that isn't a variable or style, and text with no text style (both only on a screen that uses them elsewhere), Figma's default names (`Frame 12`), detached components, text with too little contrast against a plain background (4.5:1, or 3:1 for large text), and buttons, switches and the like smaller than 24×24. Layers inside instances are the component's, so they're left out. `.lint({ system: false })` reads the layout checks only. `figuery/agent`'s `runScript` lints every layer a script made or changed, so a model hears about these straight away.
+After those it lists what's off the file's design system: a colour that isn't a variable or style, and text with no text style (both only on a screen that uses them elsewhere), Figma's default names (`Frame 12`), detached components, text with too little contrast against a plain background (4.5:1, or 3:1 for large text), and buttons, switches and the like smaller than 24×24. Layers inside instances are the component's, so they're left out. `.lint({ system: false })` reads the layout checks only. `fiquery/agent`'s `runScript` lints every layer a script made or changed, so a model hears about these straight away.
 
 ## The file
 
@@ -114,7 +114,7 @@ await $('#12:34').export({ format: 'PNG', scale: 2 })  // bytes
 await $('#12:34').export({ format: 'SVG_STRING' })     // an SVG string
 ```
 
-For models, `figuery/agent` has `shot({ id, max })`, which gives back a base64 PNG at a size you choose.
+For models, `fiquery/agent` has `shot({ id, max })`, which gives back a base64 PNG at a size you choose.
 
 ## Recipes
 

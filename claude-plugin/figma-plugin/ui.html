@@ -19,10 +19,10 @@
   <button id="outline">Outline selection</button>
   <label><input type="checkbox" id="copy"> On a copy</label>
 </div>
-<pre id="out">Select a layer (or nothing, for the page), write figuery, and run it.
+<pre id="out">Select a layer (or nothing, for the page), write fiquery, and run it.
 Or leave this open and ask Claude Code to change the design.</pre>
 <script>
-  // The panel: a playground, and the bridge between Claude Code's figuery
+  // The panel: a playground, and the bridge between Claude Code's fiquery
   // MCP server (ws://localhost:3055) and the plugin's code.
   const PORT = 3055
   const $id = (id) => document.getElementById(id)
@@ -39,7 +39,7 @@ Or leave this open and ask Claude Code to change the design.</pre>
   function connect() {
     try { socket = new WebSocket(`ws://localhost:${PORT}`) } catch (e) { return setTimeout(connect, 2000) }
     socket.onopen = () => { setStatus(true, 'Connected to Claude Code'); socket.send(JSON.stringify({ type: 'hello' })) }
-    socket.onclose = () => { setStatus(false, 'Looking for Claude Code… (it connects when Claude uses figuery)'); socket = null; setTimeout(connect, 2000) }
+    socket.onclose = () => { setStatus(false, 'Looking for Claude Code… (it connects when Claude uses fiquery)'); socket = null; setTimeout(connect, 2000) }
     socket.onerror = () => {}
     socket.onmessage = (event) => {
       const msg = JSON.parse(event.data)

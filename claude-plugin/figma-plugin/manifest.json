@@ -1,6 +1,6 @@
 {
-  "name": "figuery",
-  "id": "figuery-bridge",
+  "name": "fiquery",
+  "id": "fiquery-bridge",
   "api": "1.0.0",
   "main": "code.js",
   "ui": "ui.html",
@@ -8,6 +8,6 @@
   "networkAccess": {
     "allowedDomains": ["none"],
     "devAllowedDomains": ["ws://localhost:3055"],
-    "reasoning": "Connects to the figuery MCP server that Claude Code runs on this computer."
+    "reasoning": "Connects to the fiquery MCP server that Claude Code runs on this computer."
   }
 }

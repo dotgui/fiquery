@@ -1,18 +1,18 @@
 # Getting started
 
-figuery runs inside a Figma plugin, in the plugin's main thread (the part that can see `figma`, not the UI iframe). There are three ways to get it there.
+fiquery runs inside a Figma plugin, in the plugin's main thread (the part that can see `figma`, not the UI iframe). There are three ways to get it there.
 
 ## 0. From Claude Code
 
-If you just want Claude to change your designs, install the Claude Code plugin and skip the rest of this page: [figuery in Claude Code](claude-code.md).
+If you just want Claude to change your designs, install the Claude Code plugin and skip the rest of this page: [fiquery in Claude Code](claude-code.md).
 
 ## 1. The playground plugin (the fastest way to try it)
 
-[claude-plugin/figma-plugin](../claude-plugin/figma-plugin) is a small plugin with a text box: type figuery, press ⌘↵, and it runs on your selection. It's the easiest way to learn the API, because every mistake comes back with a hint, and a failed script changes nothing.
+[claude-plugin/figma-plugin](../claude-plugin/figma-plugin) is a small plugin with a text box: type fiquery, press ⌘↵, and it runs on your selection. It's the easiest way to learn the API, because every mistake comes back with a hint, and a failed script changes nothing.
 
 1. Open the **Figma desktop app** (development plugins need the desktop app) and any design file.
 2. **Plugins → Development → Import plugin from manifest…**, and choose `claude-plugin/figma-plugin/manifest.json`. It's prebuilt, so there's nothing to build first.
-3. **Plugins → Development → figuery**.
+3. **Plugins → Development → fiquery**.
 4. Select a frame, and try:
    ```js
    $('text').set({ fontWeight: 700 })
@@ -44,14 +44,14 @@ $.screen('Sketch', '<text value="Hello" font-size="24"/><Button>Continue</Button
 ## 2. In your own plugin, with a bundler
 
 ```bash
-npm install figuery
+npm install fiquery
 ```
 
 ```ts
 // code.ts, bundled with esbuild, Vite, webpack or similar
-import { figuery } from 'figuery'
+import { fiquery } from 'fiquery'
 
-const $ = figuery()
+const $ = fiquery()
 
 $('text', { name: 'Price*' }).set({ fontWeight: 700 })
 $('instance', { of: 'Button' }).props({ State: 'Disabled' })
@@ -82,25 +82,25 @@ npx esbuild code.ts --bundle --format=iife --target=es2017 --outfile=dist/code.j
 
 ## 3. Without a bundler
 
-`dist/figuery.global.js` is a single script that sets `globalThis.figuery`. Figma loads one main file, so put it in front of your own code:
+`dist/fiquery.global.js` is a single script that sets `globalThis.fiquery`. Figma loads one main file, so put it in front of your own code:
 
 ```bash
-cat node_modules/figuery/dist/figuery.global.js code.js > dist/code.js
+cat node_modules/fiquery/dist/fiquery.global.js code.js > dist/code.js
 ```
 
 ```js
 // code.js
-const $ = figuery()
+const $ = fiquery()
 $('text').set({ fontWeight: 700 })
 $.settle().then(() => figma.closePlugin())
 ```
 
-The agent tools are on `figuery.agent` (`figuery.agent.runScript`, `figuery.agent.REFERENCE`…).
+The agent tools are on `fiquery.agent` (`fiquery.agent.runScript`, `fiquery.agent.REFERENCE`…).
 
 ## Your first script, line by line
 
 ```js
-const $ = figuery({ root: figma.currentPage.selection[0] })
+const $ = fiquery({ root: figma.currentPage.selection[0] })
 ```
 Makes a `$` that looks inside the selected layer. Leave out `root` to look in the whole page.
 
@@ -112,7 +112,7 @@ Finds every text layer whose name starts with "Price". `'Price*'` is a wildcard,
 ```js
   .set({ fontWeight: 700, color: '#111111' })
 ```
-Makes them bold and dark. figuery loads the fonts, finds the family's bold style, and replaces the paint.
+Makes them bold and dark. fiquery loads the fonts, finds the family's bold style, and replaces the paint.
 
 ```js
 const count = await $('text', { name: 'Price*' }).count()

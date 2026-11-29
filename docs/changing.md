@@ -103,7 +103,7 @@ $('#12:50').range(10).set({ link: 'https://example.com' })     // from 10 to the
 $('text').replaceText(/\$(\d+)/, '€$1')
 ```
 
-What figuery handles for you:
+What fiquery handles for you:
 - Every font the layer uses is loaded before it changes.
 - `fontWeight: 700` becomes the family's "Bold", whatever it's called ("Bold", "Bold 700"…); 600 becomes "Semi Bold" or "SemiBold", whichever the font has.
 - Text that a component property drives is set through the property, because Figma ignores a direct edit there.
@@ -116,9 +116,9 @@ $('#12:58').set({ width: 'fill' })      // fill the footer's width
 $('#12:40').set({ height: 'hug' })      // hug its contents
 ```
 
-What figuery handles for you:
+What fiquery handles for you:
 - **Order.** Layout is set first, then the size (`resize` resets sizing), then fill or hug.
-- **Fill and hug wait for a parent.** Figma only allows them on a layer inside auto layout. When you set them on a new layer, figuery applies them once the layer is placed.
+- **Fill and hug wait for a parent.** Figma only allows them on a layer inside auto layout. When you set them on a new layer, fiquery applies them once the layer is placed.
 - **Errors explain why.** `#1:2 can't fill width` comes with the hint `Its parent needs auto layout to fill.`
 
 ## Values from functions

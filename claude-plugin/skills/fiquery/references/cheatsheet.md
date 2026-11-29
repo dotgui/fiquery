@@ -1,10 +1,10 @@
-# figuery cheat sheet
+# fiquery cheat sheet
 
-Generated from `REFERENCE` in figuery/agent (npm run build:claude-plugin). Don't edit by hand.
+Generated from `REFERENCE` in fiquery/agent (npm run build:claude-plugin). Don't edit by hand.
 
-In the figuery_run tool, `$` and `screen` are given: `screen` is the `within` layer as a collection.
+In the fiquery_run tool, `$` and `screen` are given: `screen` is the `within` layer as a collection.
 
-figuery is jQuery for Figma. Write a short script; it runs top to bottom in Figma, every call queued in order (no await, except to read a value). Given: `$`, and `screen` (the layer you work on; the copy, when working on a copy). There is no raw `figma` API.
+fiquery is jQuery for Figma. Write a short script; it runs top to bottom in Figma, every call queued in order (no await, except to read a value). Given: `$`, and `screen` (the layer you work on; the copy, when working on a copy). There is no raw `figma` API.
 
 Find with $(kind, filters); every method that selects takes the same (kind, filters):
 - kinds: any, frame, group, section, text, instance, component, componentSet, rectangle, ellipse, vector, line, image (anything showing a picture)

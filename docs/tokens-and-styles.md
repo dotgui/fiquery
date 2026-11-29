@@ -1,6 +1,6 @@
 # Tokens and styles
 
-Design tokens are Figma **variables** (colours, numbers, strings and booleans, with a value per **mode** such as Light and Dark). **Styles** are the older, named presets for text, paint, effects and grids. figuery lets you use both by name.
+Design tokens are Figma **variables** (colours, numbers, strings and booleans, with a value per **mode** such as Light and Dark). **Styles** are the older, named presets for text, paint, effects and grids. fiquery lets you use both by name.
 
 ## Binding variables
 
@@ -18,7 +18,7 @@ $('#12:40').set({ fill: '$color/surface', gap: '$space/4', radius: '$radius/md' 
 
 What you can bind: `fill`, `stroke`, `gap`, `padding` (all four sides, or `paddingTop`…), `radius` (all four corners), `width`, `height`, `opacity`, `strokeWidth`, and the other numeric fields Figma allows.
 
-What figuery handles for you:
+What fiquery handles for you:
 - Variables are found by name: local ones first, then the libraries the file can use (imported by key).
 - A colour binding builds a new paint and puts it back, because Figma's paints are read-only and binding returns a new one.
 - `radius` and `padding` bind every corner and side, which is what Figma's own guidance recommends.

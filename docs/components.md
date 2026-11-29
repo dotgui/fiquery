@@ -1,6 +1,6 @@
 # Components and instances
 
-Components are where the Plugin API is at its most awkward: property keys like `Label#4:0`, variants that are components of their own, definitions you can only read on the set, and variants that pile up at 0,0 when combined. figuery lets you work with them by the names you see in Figma's properties panel.
+Components are where the Plugin API is at its most awkward: property keys like `Label#4:0`, variants that are components of their own, definitions you can only read on the set, and variants that pile up at 0,0 when combined. fiquery lets you work with them by the names you see in Figma's properties panel.
 
 ## A quick model of Figma components
 
@@ -8,7 +8,7 @@ Components are where the Plugin API is at its most awkward: property keys like `
 - A **component set** groups **variants**: one component per combination, such as `Style=Primary, State=Disabled`.
 - Components have **properties**: variants (`State`), text (`Label`), booleans (`Show icon`) and instance swaps (`Icon`).
 
-In figuery, "the component" of an instance means what designers mean: the set, if there is one.
+In fiquery, "the component" of an instance means what designers mean: the set, if there is one.
 
 ## Setting properties
 

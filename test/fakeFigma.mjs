@@ -1,4 +1,4 @@
-// A fake Figma file for figuery's tests: a Button set (Style × State, Label),
+// A fake Figma file for fiquery's tests: a Button set (Style × State, Label),
 // a Toast, and a Product screen (title, prices, a promo, a total, a footer with
 // a Button, a detached look-alike, a hidden badge). Importing it sets
 // globalThis.figma; the layers come back for the checks.

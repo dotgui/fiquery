@@ -1,6 +1,6 @@
-# Using figuery with AI agents
+# Using fiquery with AI agents
 
-This is what figuery was built for: a model reads a screen, writes a few lines of figuery, and the change happens in Figma. If the script fails, it's undone, and the model gets the error and a hint to fix it. `figuery/agent` has everything that loop needs.
+This is what fiquery was built for: a model reads a screen, writes a few lines of fiquery, and the change happens in Figma. If the script fails, it's undone, and the model gets the error and a hint to fix it. `fiquery/agent` has everything that loop needs.
 
 ## The loop
 
@@ -20,15 +20,15 @@ This is what figuery was built for: a model reads a screen, writes a few lines o
 └───────────────────────────────────────────────────┘      └──────────────────────────────────────────┘
 ```
 
-The model call happens wherever your API key lives: the plugin's UI, or your server. The script runs in the plugin's main thread, where `figma` is. They talk over `figma.ui.postMessage` / `parent.postMessage`, as in [the figuery Figma plugin](../claude-plugin/figma-plugin), which bridges to Claude Code this way. In Claude Code, the [figuery plugin](claude-code.md) does this whole loop for you.
+The model call happens wherever your API key lives: the plugin's UI, or your server. The script runs in the plugin's main thread, where `figma` is. They talk over `figma.ui.postMessage` / `parent.postMessage`, as in [the fiquery Figma plugin](../claude-plugin/figma-plugin), which bridges to Claude Code this way. In Claude Code, the [fiquery plugin](claude-code.md) does this whole loop for you.
 
 ## 1. What the model reads
 
 ```js
-import { REFERENCE } from 'figuery/agent'
+import { REFERENCE } from 'fiquery/agent'
 ```
 
-`REFERENCE` is the whole of figuery, as one page for a prompt: about 1,300 tokens. It covers finding, changing, components, tokens, markup and `$.screen`, with worked examples. Put it in the system prompt **unchanged on every call**, so it stays in the prompt cache.
+`REFERENCE` is the whole of fiquery, as one page for a prompt: about 1,300 tokens. It covers finding, changing, components, tokens, markup and `$.screen`, with worked examples. Put it in the system prompt **unchanged on every call**, so it stays in the prompt cache.
 
 Then give the model the screen, and what's in the file:
 
@@ -43,7 +43,7 @@ A prompt that works well:
 <system>
 ${REFERENCE}
 
-Answer with one ```js block: a figuery script for the change. Use ids from the outline.
+Answer with one ```js block: a fiquery script for the change. Use ids from the outline.
 </system>
 
 <user>
@@ -60,7 +60,7 @@ The change: ${request}
 ## 2. Reading the answer
 
 ```js
-import { scriptIn, headerIn } from 'figuery/agent'
+import { scriptIn, headerIn } from 'fiquery/agent'
 
 const script = scriptIn(answer)    // the ```js block, or "script" in a JSON answer
 const header = headerIn(answer)    // a JSON object before the block, if you asked for one
@@ -71,7 +71,7 @@ Asking for a short JSON header before the script (`{"summary": "…", "copy": tr
 ## 3. Checking before running
 
 ```js
-import { scriptProblems } from 'figuery/agent'
+import { scriptProblems } from 'fiquery/agent'
 
 const problems = scriptProblems(script, outline)
 // [] when it's fine, otherwise for example:
@@ -85,7 +85,7 @@ These checks cost nothing and catch the commonest slips, such as an invented id 
 ## 4. Running it
 
 ```js
-import { runScript } from 'figuery/agent'
+import { runScript } from 'fiquery/agent'
 
 const result = await runScript({
   script,
@@ -136,7 +136,7 @@ One retry fixes most failures, because the hint says what's there. If the second
 For changes that affect how things look, a second look catches what an error can't:
 
 ```js
-import { shot } from 'figuery/agent'
+import { shot } from 'fiquery/agent'
 
 const picture = await shot({ id: result.copy || screenId, max: 1024 })   // { png: base64, width, height }
 ```
@@ -148,13 +148,13 @@ Give the model the picture, `result.lint` and a fresh outline, and ask whether t
 The model call is left as `askModel`, so you can use any provider:
 
 ```js
-import { REFERENCE, scriptIn, scriptProblems } from 'figuery/agent'
+import { REFERENCE, scriptIn, scriptProblems } from 'fiquery/agent'
 
 // `plugin` sends a message to the plugin and waits for its reply (see claude-plugin/figma-plugin).
 async function change(request, screenId) {
   const outline = await plugin('outline', { id: screenId })
   const ask = (extra = '') => askModel({
-    system: `${REFERENCE}\n\nAnswer with one \`\`\`js block: a figuery script. Use ids from the outline.`,
+    system: `${REFERENCE}\n\nAnswer with one \`\`\`js block: a fiquery script. Use ids from the outline.`,
     user: `The screen:\n${outline}\n\nThe change: ${request}${extra}`,
   })
 
@@ -176,9 +176,9 @@ async function change(request, screenId) {
 - **Keep the cheat sheet first and unchanged.** It's the same text on every call, so the prompt cache keeps it nearly free.
 - **Always send an outline.** Ids from the outline are precise; names are often ambiguous ("Button" might match ten layers).
 - **Use copies for proposals.** `copyOf` lets a model show an idea beside the original without touching it.
-- **Small models do well.** The scripts are short and the hints are specific, so the cheapest models write figuery reliably. Save the bigger models for whole-screen designs.
+- **Small models do well.** The scripts are short and the hints are specific, so the cheapest models write fiquery reliably. Save the bigger models for whole-screen designs.
 - **Let the model read too.** A script can `return $('…').outline()` or `.props()`; the value comes back in `result.value`.
 
 ## What it saves
 
-Across the 13 tasks in [side-by-side.md](side-by-side.md), a model writes **7× fewer tokens** with figuery (336 against 2,339), and learns the API from 1,276 tokens instead of the 126,349 of Figma's typings. See [measurements.md](measurements.md).
+Across the 13 tasks in [side-by-side.md](side-by-side.md), a model writes **7× fewer tokens** with fiquery (336 against 2,339), and learns the API from 1,276 tokens instead of the 126,349 of Figma's typings. See [measurements.md](measurements.md).

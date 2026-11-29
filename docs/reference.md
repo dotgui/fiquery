@@ -15,7 +15,7 @@ Every method, filter and option, tersely. For explanations and worked examples, 
 - [Everything else](#everything-else)
 - [Safety](#safety)
 - [For AI agents](#for-ai-agents)
-- [What figuery handles for you](#what-figuery-handles-for-you)
+- [What fiquery handles for you](#what-fiquery-handles-for-you)
 - [Not covered yet](#not-covered-yet)
 - [Notes](#notes)
 
@@ -38,12 +38,12 @@ const buttons = await $('instance', { of: 'Button' }).count()
 To create a `$`:
 
 ```js
-import { figuery } from 'figuery'
+import { fiquery } from 'fiquery'
 
-const $ = figuery()                           // looks in the current page
-const $ = figuery({ root: someFrame })        // or inside a layer
-const $ = figuery({ atomic: true })           // journal changes so $.rollback() can undo them
-const $ = figuery({ builder })                // build markup your own way (e.g. a design-file importer)
+const $ = fiquery()                           // looks in the current page
+const $ = fiquery({ root: someFrame })        // or inside a layer
+const $ = fiquery({ atomic: true })           // journal changes so $.rollback() can undo them
+const $ = fiquery({ builder })                // build markup your own way (e.g. a design-file importer)
 ```
 
 ## Finding
@@ -201,7 +201,7 @@ Variables are found locally first, then in the libraries the file can use (impor
 - **component tags:** a capitalised tag is a component in the file: `<Button State="Disabled">Pay</Button>`. Attributes set its properties and variants by readable name, and the words inside go to its text property. Use `<instance component="Icon/Heart"/>` for names that can't be tags.
 - attributes: as in `.set()`, plus `.gui`'s short ones (`w`, `h`, `p`)
 
-Pass `builder` to `figuery()` to build markup your own way: a design-system importer can plug in there, so markup comes out with your components, variables and styles. Return `null` to fall back to the built-in builder.
+Pass `builder` to `fiquery()` to build markup your own way: a design-system importer can plug in there, so markup comes out with your components, variables and styles. Return `null` to fall back to the built-in builder.
 
 ```js
 $('#12:40').append('<row gap="8" p="12" w="fill"><instance component="Button" label="Pay"/></row>')
@@ -235,7 +235,7 @@ The outline is built for agents: compact, with ids to act on, and kinds named as
 
 ## Safety
 
-- **Atomic scopes.** With `figuery({ atomic: true })`, every change is journalled and removals wait. `$.rollback()` puts changes back and removes new layers; `$.commit()` makes removals final.
+- **Atomic scopes.** With `fiquery({ atomic: true })`, every change is journalled and removals wait. `$.rollback()` puts changes back and removes new layers; `$.commit()` makes removals final.
 - **Waiting and reporting.** `$.settle()` waits for everything queued and gives the first error. `$.report()` lists what was made and changed, a log, warnings and the error.
 - **Errors with hints:**
   - `no property "Lable"` (It has: Label, Show icon)
@@ -246,9 +246,9 @@ The outline is built for agents: compact, with ids to act on, and kinds named as
 
 ## For AI agents
 
-`figuery/agent`: the cheat sheet, `runScript`, `readLayer`, `shot`, and script checks. See [agents.md](agents.md).
+`fiquery/agent`: the cheat sheet, `runScript`, `readLayer`, `shot`, and script checks. See [agents.md](agents.md).
 
-## What figuery handles for you
+## What fiquery handles for you
 
 - **Fonts and text:**
   - Every font a text layer uses is loaded before it changes.

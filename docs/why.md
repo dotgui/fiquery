@@ -1,8 +1,8 @@
-# Why figuery exists
+# Why fiquery exists
 
 ## The short version
 
-AI models are good at writing code and bad at Figma's Plugin API. figuery gives them a smaller, safer language in which each line does a whole step. They write less, so it costs less and runs faster, and there are fewer ways to get it wrong.
+AI models are good at writing code and bad at Figma's Plugin API. fiquery gives them a smaller, safer language in which each line does a whole step. They write less, so it costs less and runs faster, and there are fewer ways to get it wrong.
 
 ## The problem
 
@@ -14,7 +14,7 @@ The Plugin API is low level. Something a designer says in five words takes a pag
 
 > "Disable every button on this screen."
 
-Doing that means finding every instance on the screen, asking each one for its main component, going up to the component set (because a variant is a component of its own), checking the set is called "Button", reading the set's property definitions (reading them on a variant throws), making sure "Disabled" is one of the values, and then calling `setProperties`. That's eight lines and 112 tokens. In figuery:
+Doing that means finding every instance on the screen, asking each one for its main component, going up to the component set (because a variant is a component of its own), checking the set is called "Button", reading the set's property definitions (reading them on a variant throws), making sure "Disabled" is one of the values, and then calling `setProperties`. That's eight lines and 112 tokens. In fiquery:
 
 ```js
 $('instance', { of: 'Button' }).props({ State: 'Disabled' })
@@ -42,19 +42,19 @@ Most Plugin API mistakes don't come from bad logic. They come from rules you onl
 
 A careful person learns these once. A model meets them over and over, because it works from what it remembers of the API, and that memory is a blend of old docs, forum answers and code that never ran. Every trap it falls into means an error, another request and another script.
 
-figuery handles every trap in that table for you. The [side-by-side page](side-by-side.md) shows each one in a real task, with the plain version written the careful way.
+fiquery handles every trap in that table for you. The [side-by-side page](side-by-side.md) shows each one in a real task, with the plain version written the careful way.
 
 ### 3. The API is too big to teach
 
 Figma's API typings come to about **126,000 tokens**. You can't put that in a prompt, so you can't teach a model the API in the moment. You can only hope it remembers correctly.
 
-figuery's whole surface fits in a **cheat sheet of about 1,300 tokens** (`REFERENCE` in `figuery/agent`). It's small enough to go in every prompt. Because it's the same text every time, it stays in the prompt cache, so after the first request it costs almost nothing.
+fiquery's whole surface fits in a **cheat sheet of about 1,300 tokens** (`REFERENCE` in `fiquery/agent`). It's small enough to go in every prompt. Because it's the same text every time, it stays in the prompt cache, so after the first request it costs almost nothing.
 
-## How figuery approaches it
+## How fiquery approaches it
 
 **One way to find things.** Every search is `$(kind, filters)`, and every method that selects (`.find`, `.filter`, `.closest`, `.has`…) takes the same two arguments. A model that has seen one example can write the rest.
 
-**jQuery's model.** Collections, chaining, `.each`, `.end()`, `$.fn.extend`: jQuery is one of the most widely written JavaScript libraries, so models already know its shape. figuery borrows that shape instead of inventing a new one.
+**jQuery's model.** Collections, chaining, `.each`, `.end()`, `$.fn.extend`: jQuery is one of the most widely written JavaScript libraries, so models already know its shape. fiquery borrows that shape instead of inventing a new one.
 
 **Designers' words.** `.set({ fill: '#6c5ce7', radius: 12, padding: '12 16', width: 'fill', fontWeight: 700 })`. These are CSS-like names a model already knows, and they're translated into Figma's own. Figma's own names (`cornerRadius`, `itemSpacing`) work too.
 
@@ -62,18 +62,18 @@ figuery's whole surface fits in a **cheat sheet of about 1,300 tokens** (`REFERE
 
 **Mistakes you can recover from.**
 - Errors say what's there: `"Add to cart" has no property "Lable"`, with the hint `It has: Style, State, Label.`
-- Run through `figuery/agent`, a failing script is undone completely, so the file is never left half-changed.
+- Run through `fiquery/agent`, a failing script is undone completely, so the file is never left half-changed.
 - An empty match isn't an error, but it is reported, so a model can tell that "nothing happened".
 
 **Reads written for models.** `.outline()` gives one compact line per layer, with the id to act on, the kind as `$()` names it, sizes, layout, the component and its properties. A model can read a screen and change it in the same vocabulary.
 
 ## How it came about
 
-figuery grew out of Popover, a Figma design assistant, in three steps:
+fiquery grew out of Popover, a Figma design assistant, in three steps:
 
 1. **Full redesigns.** Every change, however small, regenerated the whole screen as a design file. "Make the price bold" rebuilt everything.
 2. **JSON commands.** The model wrote small commands such as `{"op": "overlay", …}`. That was cheaper, but every new kind of change needed a new command, and the commands couldn't be combined.
-3. **figuery.** The model writes a short script in a language it already half-knows. Any change the API can make is a few calls away, and the calls combine freely.
+3. **fiquery.** The model writes a short script in a language it already half-knows. Any change the API can make is a few calls away, and the calls combine freely.
 
 In Popover, on the cheapest model available: adding a toast to a copy of a screen took one line (with a one-line fix from the check step) and 12 seconds; turning a footer into a component with a disabled variant took one line and 17 seconds.
 
@@ -81,7 +81,7 @@ In Popover, on the cheapest model available: adding a toast to a copy of a scree
 
 Across the 13 tasks in [side-by-side.md](side-by-side.md):
 
-| | Plugin API | figuery |
+| | Plugin API | fiquery |
 |---|---|---|
 | Lines | 161 | 21 |
 | Tokens | 2,339 | 336 |
@@ -91,7 +91,7 @@ That's 7× fewer tokens to write a change, and about 100× less to read to learn
 
 ## When not to use it
 
-- **Very large batch jobs.** figuery queues every call and checks filters in JavaScript. For tens of thousands of layers, a hand-tuned plugin loop is faster.
+- **Very large batch jobs.** fiquery queues every call and checks filters in JavaScript. For tens of thousands of layers, a hand-tuned plugin loop is faster.
 - **Vector editing.** Vector networks are only reachable through `.attr()`.
 - **Editors other than Figma Design.** FigJam, Slides and Buzz node types aren't covered yet.
 - **Beta and plan-gated features**, such as shaders, motion and the beta effects. See [Not covered yet](reference.md#not-covered-yet).

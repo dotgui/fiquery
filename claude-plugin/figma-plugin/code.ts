@@ -1,12 +1,12 @@
-// The figuery plugin for Figma: a playground (type a script, run it on the
+// The fiquery plugin for Figma: a playground (type a script, run it on the
 // selection) and the bridge to Claude Code. The panel (ui.html) connects to
-// the figuery MCP server on localhost and passes its requests here; they run
-// with figuery loaded, and the answers go back the same way.
+// the fiquery MCP server on localhost and passes its requests here; they run
+// with fiquery loaded, and the answers go back the same way.
 //
 // Scripts get `$` (looking inside the given layer, the selected one, or the
 // page) and `screen` (that layer as a collection). A failed script is undone
 // and its error comes back with a hint.
-import { figuery } from '../../src/figuery'
+import { fiquery } from '../../src/fiquery'
 import { readLayer, runScript, shot } from '../../src/agent'
 
 declare const figma: any
@@ -33,7 +33,7 @@ async function handle(type: string, params: any = {}): Promise<unknown> {
     return runScript({ script: params.script || '', within, copyOf, copyName: params.copyName })
   }
   if (type === 'read') {
-    const $ = figuery()
+    const $ = fiquery()
     if (params.what === 'components') return $.components(params.filter)
     if (params.what === 'variables') return $.variables(params.filter)
     if (params.what === 'styles') return $.styles()

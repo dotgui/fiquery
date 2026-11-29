@@ -1,6 +1,6 @@
 # Finding layers
 
-Every search in figuery has the same shape:
+Every search in fiquery has the same shape:
 
 ```js
 $(kind, filters)

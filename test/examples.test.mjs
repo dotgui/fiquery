@@ -1,7 +1,7 @@
 // The side-by-side examples (examples/compare) against the fake Figma file:
 // each pair is run both ways, each in a fresh file, and must end the same.
-// The plain version gets `screen` (the screen's node) and `figma`; the figuery
-// version runs through figuery/agent's runScript, rooted at the screen.
+// The plain version gets `screen` (the screen's node) and `figma`; the fiquery
+// version runs through fiquery/agent's runScript, rooted at the screen.
 //
 //   node test/examples.test.mjs
 import { buildSync } from 'esbuild'
@@ -61,19 +61,19 @@ if (example) {
   if (which === 'plugin-api') {
     value = await new Function('screen', 'figma', `return (async () => {\n${script}\n})()`)(file.screen, globalThis.figma)
   } else {
-    const outfile = join(mkdtempSync(join(tmpdir(), 'figuery-ex-')), 'agent.mjs')
+    const outfile = join(mkdtempSync(join(tmpdir(), 'fiquery-ex-')), 'agent.mjs')
     buildSync({ entryPoints: [join(here, '../src/agent.ts')], bundle: true, format: 'esm', platform: 'neutral', outfile, logLevel: 'error' })
     const { runScript } = await import(pathToFileURL(outfile).href)
     const result = await runScript({ script, within: file.screen.id })
     if (!result.ok) throw new Error(`${result.error} (${result.hint})`)
     value = result.value
   }
-  // Ids come back as "#1:1" from figuery and "1:1" from the plain version.
+  // Ids come back as "#1:1" from fiquery and "1:1" from the plain version.
   const plain = Array.isArray(value) ? value.map((v) => String(v).replace(/^#/, '')) : value
   process.stdout.write(CHECKS[example](file, plain) ? 'pass' : 'fail')
 } else {
   for (const name of readdirSync(dir).sort()) {
-    for (const way of ['plugin-api', 'figuery']) {
+    for (const way of ['plugin-api', 'fiquery']) {
       let out
       try {
         out = execFileSync(process.execPath, [fileURLToPath(import.meta.url), name, way], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] })

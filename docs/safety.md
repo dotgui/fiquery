@@ -1,6 +1,6 @@
 # Errors and safety
 
-A model will get things wrong sometimes. figuery is built so that when it does, the file isn't damaged and the model learns exactly what to fix.
+A model will get things wrong sometimes. fiquery is built so that when it does, the file isn't damaged and the model learns exactly what to fix.
 
 ## Errors that say what's there
 
@@ -19,7 +19,7 @@ Every error has a **message** (what went wrong) and a **hint** (what is there in
 
 The hint is what makes a retry work: a model that sees `It has: Style, State, Label` fixes the name on its next try, rather than guessing again.
 
-In code, errors are `FigueryError`s, with `.message` and `.hint`:
+In code, errors are `FiqueryError`s, with `.message` and `.hint`:
 
 ```js
 const error = await $.settle()
@@ -33,7 +33,7 @@ Calls are queued, and once one fails, **the calls after it don't run**. That sto
 ## All or nothing: atomic scopes
 
 ```js
-const $ = figuery({ atomic: true })
+const $ = fiquery({ atomic: true })
 
 $('#12:50').text('Changed')
 $('#12:58').props({ Lable: 'x' })        // fails
@@ -49,7 +49,7 @@ With `atomic: true`:
 - `$.rollback()` puts every change back and removes every layer the script made;
 - `$.commit()` makes the removals final.
 
-`figuery/agent`'s `runScript` does this for you: a script that fails is rolled back completely, and the result says `rolledBack: true`.
+`fiquery/agent`'s `runScript` does this for you: a script that fails is rolled back completely, and the result says `rolledBack: true`.
 
 ## Empty matches
 
@@ -87,7 +87,7 @@ With `runScript`, pass `copyOf`. The copy is made beside the original, the scrip
 
 ## No raw API in agent scripts
 
-`runScript` gives a script `$` and `screen`, and sets `figma` to `undefined`. A model can't reach past figuery to the raw API, so everything it does is recorded and can be rolled back.
+`runScript` gives a script `$` and `screen`, and sets `figma` to `undefined`. A model can't reach past fiquery to the raw API, so everything it does is recorded and can be rolled back.
 
 ```js
 await runScript({ script: 'figma.currentPage.name = "x"' })
@@ -107,4 +107,4 @@ await runScript({ script: 'figma.currentPage.name = "x"' })
 }
 ```
 
-Next: [Using figuery with AI agents](agents.md).
+Next: [Using fiquery with AI agents](agents.md).

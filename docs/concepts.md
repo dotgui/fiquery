@@ -1,18 +1,18 @@
 # Concepts
 
-If you know jQuery, you know most of figuery. This page covers the model, and the one way it differs from jQuery: Figma is asynchronous, so every call is queued.
+If you know jQuery, you know most of fiquery. This page covers the model, and the one way it differs from jQuery: Figma is asynchronous, so every call is queued.
 
 ## `$` and its root
 
 ```js
-import { figuery } from 'figuery'
+import { fiquery } from 'fiquery'
 
-const $ = figuery()                       // looks in the current page
-const $ = figuery({ root: frame })        // looks inside one layer (a screen, say)
-const $ = figuery({ atomic: true })       // records every change, so $.rollback() can undo it
+const $ = fiquery()                       // looks in the current page
+const $ = fiquery({ root: frame })        // looks inside one layer (a screen, say)
+const $ = fiquery({ atomic: true })       // records every change, so $.rollback() can undo it
 ```
 
-Each `figuery()` call gives you a fresh `$` with its own queue, root and record of changes. You can change the root later with `$.root(layer)`.
+Each `fiquery()` call gives you a fresh `$` with its own queue, root and record of changes. You can change the root later with `$.root(layer)`.
 
 Components and component sets are the exception: they're searched in the whole file, whatever the root is, because that's where they live.
 
@@ -47,7 +47,7 @@ await $('#12:58').props()                      // { Style: 'Primary', State: 'De
 
 ## The queue
 
-Much of Figma's API is asynchronous: fonts, components, variables and styles all load in the background. If figuery made you `await` every call, scripts would be littered with `await`, and a forgotten one would mean silent bugs.
+Much of Figma's API is asynchronous: fonts, components, variables and styles all load in the background. If fiquery made you `await` every call, scripts would be littered with `await`, and a forgotten one would mean silent bugs.
 
 Instead, **every call is queued and runs in the order you wrote it.** A script reads top to bottom, just as it would in jQuery:
 
@@ -66,7 +66,7 @@ You only `await` when you want something back:
 | `await $('…').text()` | The value. |
 | `await $.settle()` | Waits for everything queued. Gives back the first error, or `null`. |
 
-**When it matters:** before `figma.closePlugin()`, before reading the file with the raw API, and at the end of a script whose result you need. `figuery/agent`'s `runScript` settles for you.
+**When it matters:** before `figma.closePlugin()`, before reading the file with the raw API, and at the end of a script whose result you need. `fiquery/agent`'s `runScript` settles for you.
 
 ## Traversal and the stack
 
@@ -112,7 +112,7 @@ Inside a method, `this` is the collection. Return it (or a setter's result) so t
 
 ## Empty matches
 
-An empty match is not an error. Like jQuery, figuery does nothing:
+An empty match is not an error. Like jQuery, fiquery does nothing:
 
 ```js
 $('text', { name: 'Nope' }).hide()     // nothing happens

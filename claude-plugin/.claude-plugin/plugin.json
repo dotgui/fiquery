@@ -1,8 +1,17 @@
 {
-  "name": "figuery",
+  "name": "fiquery",
   "version": "0.1.0",
-  "description": "Edit and sketch Figma designs from Claude Code with figuery (jQuery for Figma): short scripts that read a screen, change it, or build new screens from your own components, run all-or-nothing in the open file.",
-  "author": { "name": "Jinson Johny" },
+  "description": "Edit and sketch Figma designs from Claude Code with fiquery (jQuery for Figma): short scripts that read a screen, change it, or build new screens from your own components, run all-or-nothing in the open file.",
+  "author": {
+    "name": "Jinson Johny"
+  },
   "license": "MIT",
-  "keywords": ["figma", "design", "jquery", "design-system"]
+  "keywords": [
+    "figma",
+    "design",
+    "jquery",
+    "design-system"
+  ],
+  "homepage": "https://github.com/jinsoncjohny/fiquery",
+  "repository": "https://github.com/jinsoncjohny/fiquery"
 }

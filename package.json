@@ -1,20 +1,20 @@
 {
-  "name": "figuery",
+  "name": "fiquery",
   "version": "0.1.0",
   "description": "jQuery for Figma: find layers with (kind, filters) and change them in short, chainable calls. A token-efficient way for AI agents (and people) to work with the Figma Plugin API.",
   "type": "module",
-  "main": "./dist/figuery.js",
-  "types": "./dist/figuery.d.ts",
+  "main": "./dist/fiquery.js",
+  "types": "./dist/fiquery.d.ts",
   "exports": {
     ".": {
-      "types": "./dist/figuery.d.ts",
-      "import": "./dist/figuery.js"
+      "types": "./dist/fiquery.d.ts",
+      "import": "./dist/fiquery.js"
     },
     "./agent": {
       "types": "./dist/agent.d.ts",
       "import": "./dist/agent.js"
     },
-    "./global": "./dist/figuery.global.js"
+    "./global": "./dist/fiquery.global.js"
   },
   "files": [
     "dist",
@@ -26,7 +26,7 @@
   "scripts": {
     "build": "node scripts/build.mjs && tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc --noEmit --module esnext --moduleResolution bundler --target es2022 --skipLibCheck --strict --noImplicitAny false --types node claude-plugin/server/server.ts claude-plugin/figma-plugin/code.ts",
-    "test": "node test/figuery.test.mjs && node test/agent.test.mjs && node test/examples.test.mjs && node test/claude-plugin.test.mjs",
+    "test": "node test/fiquery.test.mjs && node test/agent.test.mjs && node test/examples.test.mjs && node test/claude-plugin.test.mjs",
     "prepublishOnly": "npm run build && npm test",
     "measure": "node scripts/measure.mjs",
     "build:claude-plugin": "node scripts/build-claude-plugin.mjs"
@@ -42,6 +42,14 @@
   ],
   "license": "MIT",
   "author": "Jinson Johny",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/jinsoncjohny/fiquery.git"
+  },
+  "homepage": "https://github.com/jinsoncjohny/fiquery#readme",
+  "bugs": {
+    "url": "https://github.com/jinsoncjohny/fiquery/issues"
+  },
   "devDependencies": {
     "@figma/plugin-typings": "^1.142.0",
     "@modelcontextprotocol/sdk": "^1.32.2",

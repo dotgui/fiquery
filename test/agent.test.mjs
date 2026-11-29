@@ -1,5 +1,5 @@
-// figuery/agent against the fake Figma file: the everyday scenarios as an
-// agent sends them (markup built by figuery's own builder), rollback, reads,
+// fiquery/agent against the fake Figma file: the everyday scenarios as an
+// agent sends them (markup built by fiquery's own builder), rollback, reads,
 // the fence around the raw API, and the checks before a script runs.
 //
 //   node test/agent.test.mjs
@@ -11,7 +11,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import * as file from './fakeFigma.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
-const outfile = join(mkdtempSync(join(tmpdir(), 'figuery-agent-')), 'agent.mjs')
+const outfile = join(mkdtempSync(join(tmpdir(), 'fiquery-agent-')), 'agent.mjs')
 buildSync({ entryPoints: [join(here, '../src/agent.ts')], bundle: true, format: 'esm', platform: 'neutral', outfile, logLevel: 'error' })
 const { runScript, readLayer, scriptIn, headerIn, markupIn, idsIn, scriptProblems, REFERENCE } = await import(pathToFileURL(outfile).href)
 const { screen, title, price1, price2, promo, total, footer, buy, toast, root, page } = file
@@ -59,11 +59,11 @@ ok(layerRun.ok && layerRun.value === `#${total.id} text "Total"`, 'a returned la
 const missRun = await runScript({ within: screen.id, script: "$('text', { name: 'Nope' }).text('x')" })
 ok(missRun.ok && missRun.warnings.some((w) => /matched nothing/.test(w)) && !missRun.changed.length, 'an empty match is quiet, but reported')
 const noFigma = await runScript({ within: screen.id, script: 'figma.currentPage.name = "x"' })
-ok(!noFigma.ok && page.name === 'Page 1', 'scripts get figuery, not the raw API')
+ok(!noFigma.ok && page.name === 'Page 1', 'scripts get fiquery, not the raw API')
 
 // Reads.
 const outline = await readLayer({ what: 'outline', id: screen.id })
-ok(/^#\d+:\d+ frame "Product"/.test(outline) && /instance "Add to cart" .* of Button/.test(outline), 'outline: one line per layer, kinds in figuery words')
+ok(/^#\d+:\d+ frame "Product"/.test(outline) && /instance "Add to cart" .* of Button/.test(outline), 'outline: one line per layer, kinds in fiquery words')
 ok(typeof await readLayer({ what: 'lint', id: screen.id }) === 'string', 'lint read')
 
 // Text work: a model's answer, and checks before running.

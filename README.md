@@ -1,11 +1,11 @@
-# figuery
+# fiquery
 
 **jQuery for Figma.** Find layers with one consistent call, `$(kind, filters)`, then change every match with short, chainable methods. Figma's Plugin API traps are handled inside, so a change that takes 10–20 careful lines of plugin code takes one or two.
 
-It was built so **AI agents can edit Figma files cheaply and reliably**: instead of a model writing every Plugin API script from scratch, it writes a few lines of figuery. Each line is a bigger step, so there's less code to write and less to get wrong.
+It was built so **AI agents can edit Figma files cheaply and reliably**: instead of a model writing every Plugin API script from scratch, it writes a few lines of fiquery. Each line is a bigger step, so there's less code to write and less to get wrong.
 
 <table>
-<tr><th>Figma Plugin API</th><th>figuery</th></tr>
+<tr><th>Figma Plugin API</th><th>fiquery</th></tr>
 <tr>
 <td valign="top">
 
@@ -40,15 +40,15 @@ When an AI model edits a Figma file today, it writes raw Plugin API code. That g
 - **It's full of traps.** Text won't change until its fonts are loaded. Paints are read-only. Fill sizing fails until the layer is in its parent. Property keys look like `Label#4:0`. New variants pile up at 0,0. A model that misses one of these gets an error and has to try again.
 - **It's too big to teach.** Figma's API typings come to about 126,000 tokens. Nobody can put that in a prompt, so a model works from memory, and its memory includes the traps.
 
-figuery fixes all three. A model learns it from a **1,300-token cheat sheet** that can go in every prompt and stay cached. Each figuery line does a whole step, and the traps are handled inside the library. When a script does fail, everything it changed is undone, and the error comes back with a hint saying how to fix it.
+fiquery fixes all three. A model learns it from a **1,300-token cheat sheet** that can go in every prompt and stay cached. Each fiquery line does a whole step, and the traps are handled inside the library. When a script does fail, everything it changed is undone, and the error comes back with a hint saying how to fix it.
 
 More in [docs/why.md](docs/why.md).
 
 ## How much it saves
 
-Thirteen everyday changes, written once in the Plugin API (carefully, with every trap handled) and once in figuery. Both versions of every pair are run against a test file and checked to end in the same state.
+Thirteen everyday changes, written once in the Plugin API (carefully, with every trap handled) and once in fiquery. Both versions of every pair are run against a test file and checked to end in the same state.
 
-| | Plugin API | figuery | |
+| | Plugin API | fiquery | |
 |---|---|---|---|
 | Lines | 161 | 21 | **7.7× fewer** |
 | Tokens | 2,339 | 336 | **7.0× fewer, 86% saved** |
@@ -61,7 +61,7 @@ Thirteen everyday changes, written once in the Plugin API (carefully, with every
 ## A taste
 
 ```js
-const $ = figuery()
+const $ = fiquery()
 
 $('instance', { of: 'Button' }).props({ State: 'Disabled' })           // every Button, disabled
 $('text', { name: 'Price*' }).set({ fontWeight: 700 })                 // every price, bold
@@ -94,33 +94,33 @@ These are real instances of your design system's components, not drawings of the
 
 ## Use it from Claude Code
 
-The figuery plugin for Claude Code bundles a skill, an MCP server and a Figma plugin, so you can ask for design changes in plain words and Claude makes them in your open file with figuery:
+The fiquery plugin for Claude Code bundles a skill, an MCP server and a Figma plugin, so you can ask for design changes in plain words and Claude makes them in your open file with fiquery:
 
 ```bash
-claude plugin marketplace add /path/to/figuery     # or <owner>/figuery from GitHub
-claude plugin install figuery@figuery
+claude plugin marketplace add jinsoncjohny/fiquery
+claude plugin install fiquery@fiquery
 ```
 
-Then, once, in the Figma desktop app: **Plugins → Development → Import plugin from manifest…** and choose `claude-plugin/figma-plugin/manifest.json`. Open it with **Plugins → Development → figuery**, and ask Claude Code something like *"disable every button on the checkout screen"* or *"sketch a login screen with our components"*. Full guide: [docs/claude-code.md](docs/claude-code.md).
+Then, once, in the Figma desktop app: **Plugins → Development → Import plugin from manifest…** and choose `claude-plugin/figma-plugin/manifest.json`. Open it with **Plugins → Development → fiquery**, and ask Claude Code something like *"disable every button on the checkout screen"* or *"sketch a login screen with our components"*. Full guide: [docs/claude-code.md](docs/claude-code.md).
 
 ## Install the library
 
 ```bash
-npm install figuery
+npm install fiquery
 ```
 
 | Import | What it is |
 |---|---|
-| `figuery` | The library: `figuery()` gives you a `$`. |
-| `figuery/agent` | For AI agents: the cheat sheet, an all-or-nothing script runner, reads, and checks. |
-| `figuery/global` | One script, no bundler: sets `globalThis.figuery`. |
+| `fiquery` | The library: `fiquery()` gives you a `$`. |
+| `fiquery/agent` | For AI agents: the cheat sheet, an all-or-nothing script runner, reads, and checks. |
+| `fiquery/global` | One script, no bundler: sets `globalThis.fiquery`. |
 
-figuery runs in a Figma plugin's main thread, and needs nothing but the `figma` global. [Getting started](docs/getting-started.md) shows how to set up a plugin.
+fiquery runs in a Figma plugin's main thread, and needs nothing but the `figma` global. [Getting started](docs/getting-started.md) shows how to set up a plugin.
 
 ## Documentation
 
 **Start here**
-- [Why figuery exists](docs/why.md): the problem, the traps, and where it came from
+- [Why fiquery exists](docs/why.md): the problem, the traps, and where it came from
 - [Getting started](docs/getting-started.md): running it in Figma, step by step
 - [Concepts](docs/concepts.md): collections, the queue, `await`, and chaining
 
@@ -132,11 +132,11 @@ figuery runs in a Figma plugin's main thread, and needs nothing but the `figma` 
 - [Adding layers and markup](docs/layers-and-markup.md): append, overlay, duplicate, and markup
 - [Reading a design](docs/reading.md): outline, lint, and getters
 - [Errors and safety](docs/safety.md): hints, rollback, and the undo history
-- [Using figuery with AI agents](docs/agents.md): the full loop, from prompt to run
-- [figuery in Claude Code](docs/claude-code.md): install the plugin and ask for changes in plain words
+- [Using fiquery with AI agents](docs/agents.md): the full loop, from prompt to run
+- [fiquery in Claude Code](docs/claude-code.md): install the plugin and ask for changes in plain words
 
 **Look things up**
-- [Side by side](docs/side-by-side.md): thirteen tasks, Plugin API next to figuery
+- [Side by side](docs/side-by-side.md): thirteen tasks, Plugin API next to fiquery
 - [Measurements](docs/measurements.md)
 - [API reference](docs/reference.md)
 
@@ -150,7 +150,7 @@ npm run measure        # recount the side-by-side examples; rewrites docs/measur
 npm run build:claude-plugin   # the Claude Code plugin: MCP server, Figma plugin, skill cheat sheet
 ```
 
-figuery began inside Popover (`dotgui/popover`), a Figma design assistant, where it replaced a JSON command format as the way the model changes designs.
+fiquery began inside Popover (`dotgui/popover`), a Figma design assistant, where it replaced a JSON command format as the way the model changes designs.
 
 ## License
 

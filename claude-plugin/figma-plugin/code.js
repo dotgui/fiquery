@@ -19,16 +19,28 @@
     return a;
   };
   var __spreadProps = (a, b) => __defProps(a, __getOwnPropDescs(b));
+  var __objRest = (source, exclude) => {
+    var target = {};
+    for (var prop in source)
+      if (__hasOwnProp.call(source, prop) && exclude.indexOf(prop) < 0)
+        target[prop] = source[prop];
+    if (source != null && __getOwnPropSymbols)
+      for (var prop of __getOwnPropSymbols(source)) {
+        if (exclude.indexOf(prop) < 0 && __propIsEnum.call(source, prop))
+          target[prop] = source[prop];
+      }
+    return target;
+  };
 
-  // src/figuery.ts
-  var FigueryError = class extends Error {
+  // src/fiquery.ts
+  var FiqueryError = class extends Error {
     constructor(message, hint = "") {
       super(message);
       this.hint = hint;
     }
   };
   var fail = (message, hint = "") => {
-    throw new FigueryError(message, hint);
+    throw new FiqueryError(message, hint);
   };
   var NAMED = { white: "#ffffff", black: "#000000", red: "#ff0000", green: "#00ff00", blue: "#0000ff", gray: "#808080", grey: "#808080", transparent: "#00000000" };
   function parseColor(value) {
@@ -453,8 +465,18 @@
       return [];
     }
   }
+  function safeTest(test2) {
+    return (n) => {
+      try {
+        return test2(n);
+      } catch (error) {
+        return false;
+      }
+    };
+  }
   function findAllIn(node, test2 = () => true) {
     if (!node || typeof node.findAll !== "function") return [];
+    test2 = safeTest(test2);
     try {
       return node.findAll(test2);
     } catch (error) {
@@ -476,7 +498,7 @@
   function findOneIn(node, test2) {
     if (!node || typeof node.findOne !== "function") return null;
     try {
-      return node.findOne(test2);
+      return node.findOne(safeTest(test2));
     } catch (error) {
       return findAllIn(node, test2)[0] || null;
     }
@@ -664,31 +686,49 @@
   }
   var ALL_TYPES = ["FRAME", "GROUP", "SECTION", "SLOT", "TEXT", "INSTANCE", "COMPONENT", "COMPONENT_SET", "RECTANGLE", "ELLIPSE", "LINE", "VECTOR", "POLYGON", "STAR", "BOOLEAN_OPERATION", "SLICE", "STICKY", "SHAPE_WITH_TEXT", "CONNECTOR", "TABLE", "MEDIA", "EMBED", "LINK_UNFURL", "WIDGET", "STAMP", "HIGHLIGHT", "WASHI_TAPE", "CODE_BLOCK"];
   function layersIn(root, types) {
+    let found = null;
     if ("findAllWithCriteria" in root) {
       try {
-        return root.findAllWithCriteria({ types: types != null ? types : ALL_TYPES });
+        found = root.findAllWithCriteria({ types: types != null ? types : ALL_TYPES });
       } catch (error) {
       }
     }
-    return types ? findAllIn(root, (n) => types.includes(n.type)) : findAllIn(root);
+    found != null ? found : found = types ? findAllIn(root, (n) => types.includes(n.type)) : findAllIn(root);
+    let slots = [];
+    try {
+      slots = "findAllWithCriteria" in root ? root.findAllWithCriteria({ types: ["SLOT"] }) : findAllIn(root, (n) => n.type === "SLOT");
+    } catch (error) {
+      slots = [];
+    }
+    if (!slots.length) return found;
+    const standIn = (n) => slots.some((slot) => typeof n.id === "string" && n.id.startsWith(`${slot.id};`));
+    const out = found.filter((n) => !standIn(n));
+    for (const slot of slots) {
+      if (standIn(slot)) continue;
+      for (const child of childrenOf(slot)) {
+        if (!types || types.includes(child.type)) out.push(child);
+        out.push(...layersIn(child, types));
+      }
+    }
+    return out;
   }
   function search(roots, kind = "any", filters = {}, self = true) {
     const types = KIND_TYPES[kindOf(kind)];
     const out = [];
-    const seen = /* @__PURE__ */ new Set();
+    const seen2 = /* @__PURE__ */ new Set();
     for (const root of roots) {
-      const inside = layersIn(root, types);
-      const candidates = self && root.type !== "DOCUMENT" ? [root, ...inside] : inside;
+      const inside2 = layersIn(root, types);
+      const candidates = self && root.type !== "DOCUMENT" ? [root, ...inside2] : inside2;
       checkFilters(filters, candidates.slice(0, 200));
       for (const node of candidates) {
         let match = false;
         try {
-          match = !seen.has(node) && test(node, kind, filters);
+          match = !seen2.has(node) && test(node, kind, filters);
         } catch (error) {
           continue;
         }
         if (match) {
-          seen.add(node);
+          seen2.add(node);
           out.push(node);
         }
       }
@@ -703,6 +743,58 @@
     let n = node;
     while (n && n.type !== "PAGE" && n.parent) n = n.parent;
     return n;
+  }
+  var GONE_HINT = "It isn't in the file any more, or not inside this layer. Read the outline again for its id, or find it by name.";
+  var SHOWN = /* @__PURE__ */ new Map();
+  function seen(node) {
+    try {
+      if (SHOWN.size > 2e4) SHOWN.clear();
+      SHOWN.set(node.id, node.name);
+    } catch (error) {
+    }
+  }
+  function inside(node, root) {
+    try {
+      for (let n = node; n; n = n.parent) if (n === root || n.id === root.id) return true;
+    } catch (error) {
+    }
+    return false;
+  }
+  async function resolveId(s, id, roots) {
+    for (const root of roots) {
+      if (root.id === id || ORIGIN.get(root.id) === id) return root;
+      const found = findOneIn(root, (n) => ORIGIN.get(n.id) === id || n.id === id);
+      if (found) return found;
+    }
+    let node = null;
+    try {
+      node = await figma.getNodeByIdAsync(id);
+    } catch (error) {
+      node = null;
+    }
+    if (node && alive(node) && !s.isRemoved(node) && (!roots.length || roots.some((root) => inside(node, root)))) return node;
+    const name = SHOWN.get(id);
+    if (!name) return null;
+    const named = (roots.length ? roots : [figma.currentPage]).flatMap((root) => layersIn(root, null)).filter((n) => {
+      try {
+        return n.name === name && !s.isRemoved(n);
+      } catch (error) {
+        return false;
+      }
+    });
+    if (named.length !== 1) return null;
+    s.warnings.push(`#${id} wasn't there any more: used #${named[0].id} "${name}", the one layer with its name`);
+    return named[0];
+  }
+  function layersHere(roots) {
+    const names = roots.flatMap((root) => childrenOf(root)).slice(0, 8).map((n) => {
+      try {
+        return `#${n.id} "${n.name}"`;
+      } catch (error) {
+        return "";
+      }
+    }).filter(Boolean);
+    return names.length ? ` Layers here: ${names.join(", ")}.` : "";
   }
   function spec(kind, filters) {
     if (kind && typeof kind === "object") return ["any", kind];
@@ -873,9 +965,22 @@
   function takeFontNotes() {
     return fontNotes.splice(0);
   }
+  function alive(node) {
+    try {
+      return !node.removed;
+    } catch (error) {
+      return false;
+    }
+  }
+  function placeOf(node) {
+    const index = alive(node) && node.parent ? node.parent.children.indexOf(node) : -1;
+    if (index < 0) fail(`#${alive(node) ? node.id : "?"} isn't where it was found`, GONE_HINT);
+    return index;
+  }
   async function loadFontsIn(node) {
     const texts = node.type === "TEXT" ? [node] : findAllIn(node, (n) => n.type === "TEXT");
     for (const t of texts) {
+      if (!alive(t)) continue;
       if (t.fontName !== figma.mixed) {
         const font = await fontOrFallback(t.fontName);
         if (font !== t.fontName) t.fontName = font;
@@ -1104,7 +1209,7 @@
     }
   };
   var ids = (nodes) => nodes.map((n) => `#${n.id}`).join(" ");
-  var Figuery = class _Figuery {
+  var Fiquery = class _Fiquery {
     constructor(scope, promise, prev, label = "") {
       this._scope = scope;
       this._p = promise;
@@ -1119,7 +1224,7 @@
     /** A new collection from these layers (traversal). */
     pushStack(fn, label = "") {
       const s = this._scope;
-      return new _Figuery(s, s.enqueue(async () => {
+      return new _Fiquery(s, s.enqueue(async () => {
         const out = await fn(await this._p);
         return out.filter((n, i) => n && out.indexOf(n) === i && !s.isRemoved(n));
       }), this, label);
@@ -1127,7 +1232,7 @@
     /** Does something to each layer and keeps the collection (setters). */
     each(fn) {
       const s = this._scope;
-      return new _Figuery(s, s.enqueue(async () => {
+      return new _Fiquery(s, s.enqueue(async () => {
         const nodes = await this._p;
         for (let i = 0; i < nodes.length; i++) {
           if (await s.call(fn, nodes[i], [i, nodes[i]]) === false) break;
@@ -1138,7 +1243,7 @@
     /** Internal setters: like each, without the callback frame. */
     _apply(op, fn) {
       const s = this._scope;
-      return new _Figuery(s, s.enqueue(async () => {
+      return new _Fiquery(s, s.enqueue(async () => {
         const nodes = await this._p;
         for (let i = 0; i < nodes.length; i++) await fn(nodes[i], i);
         if (nodes.length) s.note(`${op} ${ids(nodes.slice(0, 8))}${nodes.length > 8 ? ` +${nodes.length - 8}` : ""}`);
@@ -1155,7 +1260,7 @@
     }
     /** Layers from content: a collection, a layer, layers, markup (built), or a function per target. */
     async _content(content, parent, i, node) {
-      if (typeof content === "function" && !(content instanceof _Figuery)) return this._content(await this._scope.call(content, node, [i, node]), parent, i, node);
+      if (typeof content === "function" && !(content instanceof _Fiquery)) return this._content(await this._scope.call(content, node, [i, node]), parent, i, node);
       return resolveInput(this._scope, content, void 0, parent);
     }
     // ── Collection ──
@@ -1224,7 +1329,7 @@
       return this.pushStack(async (nodes) => [...nodes, ...await resolveInput(this._scope, more)]);
     }
     end() {
-      return this._prev || new _Figuery(this._scope, this._scope.enqueue(() => []), null);
+      return this._prev || new _Fiquery(this._scope, this._scope.enqueue(() => []), null);
     }
     addBack() {
       const prev = this._prev;
@@ -1234,8 +1339,14 @@
     /** Layers inside these (not these themselves), of a kind and passing the filters. */
     find(kind, filters) {
       const [k, f] = spec(kind, filters);
-      return this.pushStack((nodes) => {
+      return this.pushStack(async (nodes) => {
         const out = search(nodes, k, f, false).filter((n) => !this._scope.isRemoved(n));
+        if (!out.length && f.id && nodes.length) {
+          const node = await resolveId(this._scope, String(f.id), nodes);
+          const _a = f, { id: _id } = _a, rest = __objRest(_a, ["id"]);
+          if (node && node !== nodes[0] && test(node, k, rest)) out.push(node);
+          else fail(`no layer #${f.id} inside ${ids(nodes)}`, GONE_HINT + layersHere(nodes));
+        }
         if (!out.length) this._scope.warnings.push(`.find(${describeSpec(k, f)}) matched nothing`);
         return out;
       }, k);
@@ -1307,6 +1418,7 @@
         };
         const walk = async (node, d) => {
           lines.push(`${"  ".repeat(d)}${await describe(node)}`);
+          seen(node);
           if (d >= depth || !("children" in node)) return;
           if (node.type === "INSTANCE" && !hasSlot(node)) return words(node, d);
           const shell = node.type === "INSTANCE" && hasSlot(node);
@@ -1628,7 +1740,7 @@
     swap(component, variant) {
       return this._apply("swap", async (node) => {
         if (node.type !== "INSTANCE") fail(`#${node.id} isn't an instance`, "replaceWith() puts an instance in place of another layer.");
-        const target = await componentFor(component instanceof _Figuery ? (await component._p)[0] : component, variant);
+        const target = await componentFor(component instanceof _Fiquery ? (await component._p)[0] : component, variant);
         const old = await node.getMainComponentAsync();
         node.swapComponent(target);
         this._scope.did(node, () => node.swapComponent(old));
@@ -1928,7 +2040,7 @@
             member.name = variantName;
             if (members.length) s.make(member);
             const change = Array.isArray(spec2) ? null : spec2[variantName];
-            if (change) await s.call(change, member, [new _Figuery(s, Promise.resolve([member]), null)]);
+            if (change) await s.call(change, member, [new _Fiquery(s, Promise.resolve([member]), null)]);
             members.push(member);
           }
           const set = figma.combineAsVariants(members, base.parent && base.parent.type !== "INSTANCE" ? base.parent : figma.currentPage);
@@ -2007,10 +2119,10 @@
       return this._insert("prepend", content, (target, node, k) => target.insertChild(k, node), (t) => t);
     }
     before(content) {
-      return this._insert("before", content, (target, node) => target.parent.insertChild(target.parent.children.indexOf(target), node), (t) => t.parent);
+      return this._insert("before", content, (target, node) => target.parent.insertChild(placeOf(target), node), (t) => t.parent);
     }
     after(content) {
-      return this._insert("after", content, (target, node, k) => target.parent.insertChild(target.parent.children.indexOf(target) + 1 + k, node), (t) => t.parent);
+      return this._insert("after", content, (target, node, k) => target.parent.insertChild(placeOf(target) + 1 + k, node), (t) => t.parent);
     }
     /** Moves (or builds) these layers into a target: .appendTo('#12:40'). */
     appendTo(target) {
@@ -2136,7 +2248,7 @@
         const out = [];
         for (const node of nodes) {
           const parent = node.parent;
-          const index = parent.children.indexOf(node);
+          const index = placeOf(node);
           let frame;
           if (typeof wrapper === "string") [frame] = await resolveInput(s, wrapper, void 0, parent);
           else {
@@ -2467,6 +2579,34 @@
     });
   }
   async function setReadableProps(s, node, values) {
+    const variants = {};
+    const rest = {};
+    for (const name of Object.keys(values)) {
+      const found = propOf(node, name);
+      if (found && found.owner === node && found.type === "VARIANT") variants[name] = values[name];
+      else rest[name] = values[name];
+    }
+    if (Object.keys(variants).length && Object.keys(rest).length) {
+      await setReadablePropsNow(s, node, variants);
+      return setReadablePropsNow(s, node, rest);
+    }
+    return setReadablePropsNow(s, node, values);
+  }
+  function propOf(node, name) {
+    let owner = node;
+    const slash = name.lastIndexOf("/");
+    const prop = slash > 0 ? name.slice(slash + 1) : name;
+    if (slash > 0) {
+      for (const part of name.slice(0, slash).split("/")) {
+        owner = findOneIn(owner, (n) => n.type === "INSTANCE" && (n.name === part || slug(n.name) === slug(part)));
+        if (!owner) return null;
+      }
+    }
+    const props = propsOf(owner);
+    const key = Object.keys(props).find((k) => k === prop) || Object.keys(props).find((k) => readable(k) === prop) || Object.keys(props).find((k) => slug(readable(k)) === slug(prop));
+    return key ? { owner, key, type: props[key].type } : null;
+  }
+  async function setReadablePropsNow(s, node, values) {
     const change = {};
     for (const name of Object.keys(values)) {
       let owner = node;
@@ -3156,7 +3296,7 @@
   var CSS_KNOWN = /* @__PURE__ */ new Set(["fill", "color", "stroke", "border", "stroke-width", "radius", "opacity", "width", "height", "x", "y", "direction", "gap", "padding", "align", "justify", "wrap", "position", "shadow", "blur", "visible", "rotation", "min-width", "max-width", "min-height", "max-height"]);
   async function resolveInput(s, input, filters, parent = null) {
     if (input === void 0 || input === null) return [];
-    if (input instanceof Figuery) return input._p;
+    if (input instanceof Fiquery) return input._p;
     if (Array.isArray(input)) return (await Promise.all(input.map((x) => resolveInput(s, x, filters, parent)))).flat();
     if (typeof input === "object" && "id" in input && "type" in input) return [input];
     if (typeof input !== "string") return fail(`can't find layers from ${typeof input}`, "Give a kind and filters ($('text', { name: 'Price*' })), an id ($('#12:34')), markup, or layers.");
@@ -3176,25 +3316,16 @@
     delete f.within;
     if (text.startsWith("#")) {
       const out2 = [];
+      const missing = [];
       const roots = await scopeRoots(s, "any", within);
       for (const raw of text.split(",").map((x) => x.trim())) {
         const id = raw.replace(/^#/, "");
         if (!ID.test(id)) fail(`"${raw}" isn't a layer id`, "Ids look like #12:34. Find by name with $('any', { name: '\u2026' }).");
-        let node = null;
-        for (const root of roots) {
-          if (root.id === id || ORIGIN.get(root.id) === id) node = root;
-          node = node || findOneIn(root, (n) => ORIGIN.get(n.id) === id || n.id === id);
-          if (node) break;
-        }
-        if (!node && within === void 0) {
-          try {
-            node = await figma.getNodeByIdAsync(id);
-          } catch (error) {
-            node = null;
-          }
-        }
-        if (node && !s.isRemoved(node) && test(node, "any", f)) out2.push(node);
+        const node = await resolveId(s, id, within === void 0 ? [] : roots);
+        if (node && test(node, "any", f)) out2.push(node);
+        else if (!node) missing.push(raw);
       }
+      if (missing.length) fail(`no layer ${missing.join(", ")}`, GONE_HINT + layersHere(roots));
       if (!out2.length) s.warnings.push(`$("${text}") matched nothing`);
       return out2;
     }
@@ -3221,11 +3352,11 @@
     const shown = Object.entries(filters).filter(([, v]) => typeof v !== "function").map(([k, v]) => `${k}: ${v instanceof RegExp ? String(v) : JSON.stringify(v)}`);
     return `'${kind}'${shown.length ? `, { ${shown.join(", ")} }` : ""}`;
   }
-  function figuery(options = {}) {
+  function fiquery(options = {}) {
     const s = new Scope(options);
-    const $ = ((input, filters) => new Figuery(s, s.enqueue(() => resolveInput(s, input, filters)), null, typeof input === "string" ? input : ""));
-    $.fn = Figuery.prototype;
-    $.fn.extend = (methods) => Object.assign(Figuery.prototype, methods);
+    const $ = ((input, filters) => new Fiquery(s, s.enqueue(() => resolveInput(s, input, filters)), null, typeof input === "string" ? input : ""));
+    $.fn = Fiquery.prototype;
+    $.fn.extend = (methods) => Object.assign(Fiquery.prototype, methods);
     $.root = (node) => {
       if (node === void 0) return s.rootNode();
       s.enqueue(async () => {
@@ -3234,32 +3365,38 @@
       });
       return $;
     };
-    $.selection = () => new Figuery(s, s.enqueue(() => [...figma.currentPage.selection]), null, ":selected");
-    $.page = (name) => new Figuery(s, s.enqueue(async () => {
+    $.selection = () => new Fiquery(s, s.enqueue(() => [...figma.currentPage.selection]), null, ":selected");
+    $.page = (name) => new Fiquery(s, s.enqueue(async () => {
       if (!name) return [figma.currentPage];
       const page = figma.root.children.find((p) => p.name === name || slug(p.name) === slug(name));
       if (!page) fail(`no page "${name}"`, `Pages: ${figma.root.children.map((p) => p.name).join(", ")}.`);
       await page.loadAsync();
       return [page];
     }), null);
-    $.instance = (component, opts = {}) => new Figuery(s, s.enqueue(async () => {
+    $.instance = (component, opts = {}) => new Fiquery(s, s.enqueue(async () => {
       const node = s.make((await componentFor(component, opts.variant)).createInstance());
       if (opts.props) await setReadableProps(s, node, opts.props);
       return [node];
     }), null, "instance");
-    $.create = (type, css) => new Figuery(s, s.enqueue(async () => {
+    $.create = (type, css) => new Fiquery(s, s.enqueue(async () => {
       const node = await buildMarkup(s, { type, attrs: {}, children: [], text: "" }, null);
       if (css) await setCss(s, node, Object.fromEntries(Object.entries(css).map(([k, v]) => [normalKey(k), v])));
       return [node];
     }), null, type);
-    $.screen = (name, content, opts = {}) => new Figuery(s, s.enqueue(async () => {
+    $.screen = (name, content, opts = {}) => new Fiquery(s, s.enqueue(async () => {
       const page = figma.currentPage;
       const others = page.children.filter((n) => !s.isRemoved(n) && "width" in n);
       const attrs = { name, w: "390", fill: "#ffffff" };
       for (const key of Object.keys(opts)) attrs[key] = String(opts[key]);
       const frame = await buildMarkup(s, { type: "col", attrs, children: [], text: "" }, null);
-      frame.x = others.length ? Math.max(...others.map((n) => n.x + n.width)) + 120 : 0;
-      frame.y = others.length ? Math.min(...others.map((n) => n.y)) : 0;
+      const selected2 = (figma.currentPage.selection || []).map((n) => {
+        let top = n;
+        while (top.parent && top.parent.type !== "PAGE") top = top.parent;
+        return top;
+      }).find((n) => n !== frame && "width" in n);
+      const row = selected2 ? others.filter((n) => n !== frame && n.y < selected2.y + selected2.height && n.y + n.height > selected2.y && n.x >= selected2.x) : [];
+      frame.x = selected2 ? Math.max(...[selected2, ...row].map((n) => n.x + n.width)) + 120 : others.length ? Math.max(...others.map((n) => n.x + n.width)) + 120 : 0;
+      frame.y = selected2 ? selected2.y : others.length ? Math.min(...others.map((n) => n.y)) : 0;
       if (content) for (const built of await resolveInput(s, content, void 0, frame)) applyPending(built, frame);
       s.note(`screen "${name}" \u2192 #${frame.id}`);
       return [frame];
@@ -3468,7 +3605,7 @@
       removeLater(() => collection.removeMode(mode.modeId));
       s.note(`variable mode ${collection.name}/${mode.name} removed`);
     });
-    $.createPage = (name) => new Figuery(s, s.enqueue(async () => {
+    $.createPage = (name) => new Fiquery(s, s.enqueue(async () => {
       const page = figma.createPage();
       page.name = name;
       undoable(() => {
@@ -3663,7 +3800,7 @@
   async function runScript(request) {
     const atomic = request.atomic !== false;
     let root = request.within ? await nodeById(request.within) : figma.currentPage;
-    const $ = figuery({ atomic, root, builder: request.builder });
+    const $ = fiquery({ atomic, root, builder: request.builder });
     let copy = null;
     if (request.copyOf) {
       copy = copyBeside(await nodeById(request.copyOf));
@@ -3724,7 +3861,7 @@ ${request.script}
   }
   async function readLayer(params) {
     var _a, _b, _c;
-    const $ = figuery({});
+    const $ = fiquery({});
     const layer2 = $(`#${(await nodeById(params.id)).id}`);
     if (params.what === "lint") {
       const found = await layer2.lint();
@@ -3762,7 +3899,7 @@ ${request.script}
       return runScript({ script: params.script || "", within, copyOf, copyName: params.copyName });
     }
     if (type === "read") {
-      const $ = figuery();
+      const $ = fiquery();
       if (params.what === "components") return $.components(params.filter);
       if (params.what === "variables") return $.variables(params.filter);
       if (params.what === "styles") return $.styles();
