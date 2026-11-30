@@ -1,0 +1,138 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>fiquery · jQuery for Figma</title>
+<meta name="description" content="Find Figma layers with $(kind, filters) and change every match in one chainable line. 7× fewer tokens than the Plugin API.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@300;400;500;600;700;800&amp;family=IBM+Plex+Mono:wght@400;500;600&amp;display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+<script src="main.js" defer></script>
+</head>
+<body>
+<div class="page">
+
+<header class="site-header">
+<nav aria-label="Main" class="site-nav">
+<a href="./" class="brand">fiquery</a>
+<span class="version">v0.1.0</span>
+<div class="nav-links">
+<a href="https://github.com/dotgui/fiquery/blob/main/docs/getting-started.md">Docs</a>
+<a href="https://github.com/dotgui/fiquery/blob/main/docs/measurements.md">Benchmarks</a>
+<a href="https://github.com/dotgui/fiquery/blob/main/docs/side-by-side.md">Side by side</a>
+<a href="https://github.com/dotgui/fiquery/blob/main/docs/reference.md">Reference</a>
+<a href="https://github.com/dotgui/fiquery">GitHub ↗</a>
+</div>
+</nav>
+</header>
+
+<main>
+<section class="wrap">
+<div class="hero">
+<div class="hero-copy">
+<p class="label">jQuery for Figma</p>
+<h1 class="hero-title">7× fewer tokens for every Figma edit.</h1>
+<p class="hero-lede">Find layers with <code>$(kind, filters)</code>, change every match in one chainable line. The Plugin API's traps are handled inside.</p>
+</div>
+<div class="hero-stat">
+<p class="big-number">86%</p>
+<p class="label">of output tokens saved across 13 edits</p>
+<div class="install">
+<div role="tablist" aria-label="Install" class="seg-row" data-tabs="install">
+<button type="button" role="tab" class="seg" id="install-tab-0" aria-controls="install-panel" aria-selected="true">npm</button>
+<button type="button" role="tab" class="seg" id="install-tab-1" aria-controls="install-panel" aria-selected="false" tabindex="-1">Claude Code</button>
+<button type="button" role="tab" class="seg" id="install-tab-2" aria-controls="install-panel" aria-selected="false" tabindex="-1">Playground</button>
+</div>
+<div class="install-lines" id="install-panel" role="tabpanel" aria-labelledby="install-tab-0">
+<div class="install-line"><span class="prompt" aria-hidden="true">$ </span>npm install fiquery</div>
+</div>
+</div>
+</div>
+</div>
+</section>
+
+<section aria-labelledby="bench" class="wrap">
+<div class="split">
+<div class="split-aside">
+<p class="num">01</p>
+<h2 id="bench">Benchmarks</h2>
+<p class="aside-text">Each task written both ways and checked to end in the same state.</p>
+<div role="group" aria-label="Metric" class="metric-toggle">
+<button type="button" class="seg" data-metric="1" aria-pressed="true">Tokens</button>
+<button type="button" class="seg" data-metric="0" aria-pressed="false">Lines</button>
+</div>
+</div>
+<div class="split-main">
+<div class="bench-scroll">
+<div class="bench" role="table" aria-label="fiquery against the Plugin API, in tokens" aria-describedby="bench-note">
+<div class="bench-row bench-head" role="row"><span role="columnheader">Task</span><span aria-hidden="true"></span><span role="columnheader" class="r">fiquery</span><span role="columnheader" class="r">API</span></div>
+<div class="bench-row" role="row" data-fq="21,336" data-api="161,2339"><span role="rowheader" class="task">All 13 tasks</span><div class="bars" aria-hidden="true"><div class="bar bar-fq" style="width:14.37%"></div><div class="bar bar-api"></div></div><span role="cell" class="r val-fq">336</span><span role="cell" class="r val-api">2,339</span></div>
+<div class="bench-row" role="row" data-fq="1,18" data-api="8,112"><span role="rowheader" class="task">Disable buttons</span><div class="bars" aria-hidden="true"><div class="bar bar-fq" style="width:16.07%"></div><div class="bar bar-api"></div></div><span role="cell" class="r val-fq">18</span><span role="cell" class="r val-api">112</span></div>
+<div class="bench-row" role="row" data-fq="1,19" data-api="12,201"><span role="rowheader" class="task">Bold prices</span><div class="bars" aria-hidden="true"><div class="bar bar-fq" style="width:9.45%"></div><div class="bar bar-api"></div></div><span role="cell" class="r val-fq">19</span><span role="cell" class="r val-api">201</span></div>
+<div class="bench-row" role="row" data-fq="1,8" data-api="5,102"><span role="rowheader" class="task">Dark mode</span><div class="bars" aria-hidden="true"><div class="bar bar-fq" style="width:7.84%"></div><div class="bar bar-api"></div></div><span role="cell" class="r val-fq">8</span><span role="cell" class="r val-api">102</span></div>
+<div class="bench-row" role="row" data-fq="1,7" data-api="16,259"><span role="rowheader" class="task">Read for an agent</span><div class="bars" aria-hidden="true"><div class="bar bar-fq" style="width:2.7%"></div><div class="bar bar-api"></div></div><span role="cell" class="r val-fq">7</span><span role="cell" class="r val-api">259</span></div>
+<div class="bench-row" role="row" data-fq="4,53" data-api="34,429"><span role="rowheader" class="task">Sketch a screen</span><div class="bars" aria-hidden="true"><div class="bar bar-fq" style="width:12.35%"></div><div class="bar bar-api"></div></div><span role="cell" class="r val-fq">53</span><span role="cell" class="r val-api">429</span></div>
+</div>
+</div>
+<p class="note" id="bench-note">Tokens: o200k_base · comments excluded · npm run measure · <a href="https://github.com/dotgui/fiquery/blob/main/docs/side-by-side.md">all thirteen, side by side</a> · <a href="https://github.com/dotgui/fiquery/blob/main/docs/measurements.md">how it's measured</a></p>
+</div>
+</div>
+</section>
+
+<section aria-labelledby="kit" class="wrap">
+<div class="section-head"><p class="num">02</p><h2 id="kit">Four pieces</h2></div>
+<div class="pieces">
+<div class="piece"><p class="piece-tag">fiquery</p><h3>The library</h3><p>Find, filter, change. Fonts, paints and property keys handled.</p></div>
+<div class="piece"><p class="piece-tag">fiquery/agent</p><h3>The agent loop</h3><p>Cheat sheet, script checker, and a runner that rolls back.</p></div>
+<div class="piece"><p class="piece-tag">fiquery_run</p><h3>The MCP server</h3><p>Read, run and screenshot the open file from any MCP client.</p></div>
+<div class="piece"><p class="piece-tag"><span aria-hidden="true">⌘↵</span><span class="sr-only">Command Enter</span></p><h3>The playground</h3><p>Type fiquery in Figma and run it on your selection.</p></div>
+</div>
+</section>
+
+<section aria-labelledby="ex" class="wrap">
+<div class="section-head"><p class="num">03</p><h2 id="ex">One line each</h2></div>
+<div role="tablist" aria-label="Examples" class="ex-tabs" data-tabs="examples">
+<button type="button" role="tab" class="ex-tab" id="ex-tab-0" aria-controls="ex-panel" aria-selected="true">Find</button>
+<button type="button" role="tab" class="ex-tab" id="ex-tab-1" aria-controls="ex-panel" aria-selected="false" tabindex="-1">Components</button>
+<button type="button" role="tab" class="ex-tab" id="ex-tab-2" aria-controls="ex-panel" aria-selected="false" tabindex="-1">Tokens and styles</button>
+<button type="button" role="tab" class="ex-tab" id="ex-tab-3" aria-controls="ex-panel" aria-selected="false" tabindex="-1">Markup</button>
+<button type="button" role="tab" class="ex-tab" id="ex-tab-4" aria-controls="ex-panel" aria-selected="false" tabindex="-1">Read</button>
+</div>
+<pre class="ex-code" id="ex-panel" role="tabpanel" aria-labelledby="ex-tab-0" tabindex="0"><code>$('text', { name: 'Price*' }).set({ fontWeight: 700 })
+$('frame', { detachedFrom: 'Button', within: 'file' }).ids()
+$('#12:58').closest('frame', { name: 'Card*' })</code></pre>
+</section>
+
+<section aria-labelledby="err" class="wrap">
+<div class="split">
+<div class="split-aside">
+<p class="num">04</p>
+<h2 id="err">Fails safely</h2>
+<p class="aside-text">Rolled back in full. The error says what's there.</p>
+<a href="https://github.com/dotgui/fiquery/blob/main/docs/safety.md" class="more">Errors and safety →</a>
+</div>
+<div class="split-main err-scroll">
+<table class="err-table">
+<thead><tr><th scope="col">Script</th><th scope="col">Message</th><th scope="col">Hint</th></tr></thead>
+<tbody>
+<tr><td class="script">.props({ Lable: 'x' })</td><td>no property "Lable"</td><td class="hint">It has: Style, State, Label.</td></tr>
+<tr><td class="script">.mode('Theme', 'Night')</td><td>no mode "Night"</td><td class="hint">Its modes: Light, Dark.</td></tr>
+<tr><td class="script">$('text', { nmae: 'x' })</td><td>no filter "nmae"</td><td class="hint">Filters: name, id, key, text, of, …</td></tr>
+</tbody>
+</table>
+</div>
+</div>
+</section>
+
+<section class="wrap cta">
+<p class="cta-line">Write the change. Skip the traps.</p>
+<a href="https://github.com/dotgui/fiquery/blob/main/docs/getting-started.md" class="cta-button">Read the docs →</a>
+</section>
+</main>
+
+<footer class="site-footer"><div class="footer-inner"><span>fiquery · MIT</span><a href="https://github.com/dotgui/fiquery">github.com/dotgui/fiquery</a></div></footer>
+</div>
+</body>
+</html>
